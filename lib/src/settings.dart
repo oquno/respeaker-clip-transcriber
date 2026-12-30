@@ -6,15 +6,18 @@ import 'webhook.dart';
 
 enum TranscriberBackend {
   local,
+  tinyasr,
   openai;
 
   String get storageKey => switch (this) {
         TranscriberBackend.local => 'local',
+        TranscriberBackend.tinyasr => 'tinyasr',
         TranscriberBackend.openai => 'openai',
       };
 
   static TranscriberBackend fromStorage(String? value) {
     return switch (value) {
+      'tinyasr' => TranscriberBackend.tinyasr,
       'openai' => TranscriberBackend.openai,
       _ => TranscriberBackend.local,
     };
@@ -73,7 +76,8 @@ class Settings {
   String? clipDeviceId;
 
   bool get isTranscriberConfigured =>
-      transcriberBackend == TranscriberBackend.local || openaiApiKey.isNotEmpty;
+      transcriberBackend != TranscriberBackend.openai ||
+      openaiApiKey.isNotEmpty;
 
   bool get isMailConfigured =>
       gmailAddress.trim().isNotEmpty &&

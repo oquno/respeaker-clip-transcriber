@@ -87,10 +87,12 @@ class Pipeline {
 
   Transcriber _buildTranscriber() {
     if (transcriberFactory != null) return transcriberFactory!(settings);
-    if (settings.transcriberBackend == TranscriberBackend.local) {
-      return LocalOnDeviceTranscriber(paced: settings.localPaced);
-    }
-    return WhisperTranscriber(settings.openaiApiKey);
+    return switch (settings.transcriberBackend) {
+      TranscriberBackend.local =>
+        LocalOnDeviceTranscriber(paced: settings.localPaced),
+      TranscriberBackend.tinyasr => TinyAsrTranscriber(),
+      TranscriberBackend.openai => WhisperTranscriber(settings.openaiApiKey),
+    };
   }
 
   MailBridge _buildMail() {
@@ -285,9 +287,11 @@ class Pipeline {
       final oggFile = File(p.join(dir.path, '$sessionId.ogg'));
       await oggFile.writeAsBytes(muxed.oggBytes!, flush: true);
 
-      final isLocal = settings.transcriberBackend == TranscriberBackend.local;
-      final startTranscribeMsg =
-          isLocal ? '端末内で文字起こし中…' : 'Whisper APIで文字起こし中…';
+      final startTranscribeMsg = switch (settings.transcriberBackend) {
+        TranscriberBackend.local => '端末内で文字起こし中…',
+        TranscriberBackend.tinyasr => 'TinyASR で文字起こし中…',
+        TranscriberBackend.openai => 'Whisper APIで文字起こし中…',
+      };
       reportProgress('transcribing', startTranscribeMsg);
 
       final transcriber = _buildTranscriber();

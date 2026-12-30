@@ -54,11 +54,17 @@ void main() {
       expect(settings.isConfigured, isTrue);
     });
 
-    test('fromStorage defaults unknown or null values to local', () {
+    test('fromStorage defaults unknown or null values to local and supports tinyasr', () {
       expect(TranscriberBackend.fromStorage(null), TranscriberBackend.local);
       expect(TranscriberBackend.fromStorage('local'), TranscriberBackend.local);
       expect(TranscriberBackend.fromStorage('unknown'), TranscriberBackend.local);
+      expect(TranscriberBackend.fromStorage('tinyasr'), TranscriberBackend.tinyasr);
+      expect(TranscriberBackend.tinyasr.storageKey, 'tinyasr');
       expect(TranscriberBackend.fromStorage('openai'), TranscriberBackend.openai);
+
+      final s = Settings()..transcriberBackend = TranscriberBackend.tinyasr;
+      expect(s.isTranscriberConfigured, isTrue);
+      expect(s.isConfigured, isTrue);
     });
   });
 
@@ -142,6 +148,55 @@ void main() {
       expect(support.hasRecordAudioPermission, isTrue);
       expect(support.installedLanguages, ['ja-JP', 'en-US']);
       expect(support.message, 'ja-JP 導入済み');
+    });
+  });
+
+  group('TinyAsrTranscriber MethodChannel', () {
+    const channel = MethodChannel('com.oquno.respeaker_clip_transcriber/tinyasr_test');
+
+    tearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, null);
+    });
+
+    test('getStatus and transcribe forward arguments cleanly', () async {
+      final calls = <MethodCall>[];
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(channel, (call) async {
+        calls.add(call);
+        if (call.method == 'getStatus') {
+          return <String, Object?>{
+            'nativeAvailable': true,
+            'nativeVersion': 10,
+            'modelsInstalled': true,
+            'paraInstalled': true,
+            'totalBytes': 40000000,
+            'message': 'TinyASR v10 準備完了',
+          };
+        }
+        if (call.method == 'transcribe') {
+          return <String, Object?>{
+            'text': '  TinyASR のテスト結果です。  ',
+            'elapsedSec': 0.8,
+          };
+        }
+        return null;
+      });
+
+      final tiny = TinyAsrTranscriber(language: 'ja', channel: channel);
+      final st = await tiny.getStatus();
+      expect(st.nativeAvailable, isTrue);
+      expect(st.nativeVersion, 10);
+      expect(st.modelsInstalled, isTrue);
+      expect(st.paraInstalled, isTrue);
+
+      final text = await tiny.transcribe(File('/tmp/test.ogg'));
+      expect(text, 'TinyASR のテスト結果です。');
+      expect(calls.last.method, 'transcribe');
+      expect(calls.last.arguments, <String, Object?>{
+        'path': '/tmp/test.ogg',
+        'language': 'ja',
+      });
     });
   });
 

@@ -66,6 +66,10 @@ class _SettingsPageState extends State<SettingsPage> {
 
   String? _supportStatus;
   bool _checkingSupport = false;
+  TinyAsrStatus? _tinyAsrStatus;
+  String? _tinyAsrDownloadText;
+  double? _tinyAsrDownloadFraction;
+  bool _busyTinyAsr = false;
   String? _webhookTestStatus;
   bool _testingWebhook = false;
   String? _driveTestStatus;
@@ -83,11 +87,15 @@ class _SettingsPageState extends State<SettingsPage> {
   final _exporter = TranscriptExporter();
   final _driveAuth = GoogleDriveAuth();
   final _localStorage = const LocalRecordingStorage();
+  final _tinyAsr = TinyAsrTranscriber();
 
   @override
   void initState() {
     super.initState();
     _refreshLocalAudioStats();
+    if (_backend == TranscriberBackend.tinyasr) {
+      _refreshTinyAsrStatus();
+    }
     if (widget.clip?.isConnected == true) {
       _refreshClipStorage();
     }
@@ -109,6 +117,82 @@ class _SettingsPageState extends State<SettingsPage> {
     _driveOAuthRefreshToken.dispose();
     _driveFolderId.dispose();
     super.dispose();
+  }
+
+  Future<void> _refreshTinyAsrStatus() async {
+    setState(() => _busyTinyAsr = true);
+    try {
+      final st = await _tinyAsr.getStatus();
+      if (mounted) {
+        setState(() {
+          _tinyAsrStatus = st;
+          _tinyAsrDownloadText = null;
+          _tinyAsrDownloadFraction = null;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _tinyAsrDownloadText = 'TinyASR 状態確認エラー: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _busyTinyAsr = false);
+    }
+  }
+
+  Future<void> _downloadTinyAsrModels() async {
+    setState(() {
+      _busyTinyAsr = true;
+      _tinyAsrDownloadText = 'TinyASR モデルをダウンロード開始中…';
+      _tinyAsrDownloadFraction = null;
+    });
+    try {
+      final st = await _tinyAsr.downloadModels(
+        onProgress: (text, frac) {
+          if (mounted) {
+            setState(() {
+              _tinyAsrDownloadText = text;
+              _tinyAsrDownloadFraction = frac;
+            });
+          }
+        },
+      );
+      if (mounted) {
+        setState(() {
+          _tinyAsrStatus = st;
+          _tinyAsrDownloadText = st.message;
+          _tinyAsrDownloadFraction = 1.0;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _tinyAsrDownloadText = 'ダウンロード失敗: $e';
+          _tinyAsrDownloadFraction = null;
+        });
+      }
+    } finally {
+      if (mounted) setState(() => _busyTinyAsr = false);
+    }
+  }
+
+  Future<void> _deleteTinyAsrModels() async {
+    setState(() => _busyTinyAsr = true);
+    try {
+      final st = await _tinyAsr.deleteModels();
+      if (mounted) {
+        setState(() {
+          _tinyAsrStatus = st;
+          _tinyAsrDownloadText = 'TinyASR モデルを削除しました';
+          _tinyAsrDownloadFraction = null;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _tinyAsrDownloadText = '削除エラー: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _busyTinyAsr = false);
+    }
   }
 
   Future<void> _checkLocalSupport() async {
@@ -446,6 +530,8 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     final isLocal = _backend == TranscriberBackend.local;
+    final isTinyAsr = _backend == TranscriberBackend.tinyasr;
+    final isOpenAi = _backend == TranscriberBackend.openai;
     final isGoogleAccount = _driveSyncMode == DriveSyncMode.googleAccount;
     final isAppsScript = _driveSyncMode == DriveSyncMode.appsScript;
     final sectionStyle = Theme.of(context).textTheme.titleMedium;
@@ -460,17 +546,28 @@ class _SettingsPageState extends State<SettingsPage> {
             segments: const [
               ButtonSegment(
                 value: TranscriberBackend.local,
-                label: Text('ローカル (既定)'),
+                label: Text('OS標準'),
                 icon: Icon(Icons.phonelink_lock),
               ),
               ButtonSegment(
+                value: TranscriberBackend.tinyasr,
+                label: Text('TinyASR'),
+                icon: Icon(Icons.memory),
+              ),
+              ButtonSegment(
                 value: TranscriberBackend.openai,
-                label: Text('OpenAI Whisper'),
+                label: Text('Whisper'),
                 icon: Icon(Icons.cloud_outlined),
               ),
             ],
             selected: {_backend},
-            onSelectionChanged: (s) => setState(() => _backend = s.first),
+            onSelectionChanged: (s) {
+              final next = s.first;
+              setState(() => _backend = next);
+              if (next == TranscriberBackend.tinyasr && _tinyAsrStatus == null) {
+                _refreshTinyAsrStatus();
+              }
+            },
           ),
           if (isLocal) ...[
             const SizedBox(height: 8),
@@ -498,13 +595,59 @@ class _SettingsPageState extends State<SettingsPage> {
                   style: Theme.of(context).textTheme.bodySmall,
                 ),
               ),
+          ] else if (isTinyAsr) ...[
+            const SizedBox(height: 8),
+            Text(
+              'TinyASR（INT4 Zipformer + Silero VAD + 段落整形・Apache-2.0）で完全に端末内のみで文字起こしします。OSの音声認識サービスに依存せず、長時間録音も低メモリで高速に処理できます。',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 6),
+            Text(
+              _tinyAsrStatus?.message ?? 'TinyASR の状態を確認中…',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            if (_busyTinyAsr && _tinyAsrDownloadText != null) ...[
+              const SizedBox(height: 6),
+              LinearProgressIndicator(value: _tinyAsrDownloadFraction),
+            ],
+            if (_tinyAsrDownloadText != null &&
+                _tinyAsrDownloadText != _tinyAsrStatus?.message)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  _tinyAsrDownloadText!,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
+              children: [
+                FilledButton.tonalIcon(
+                  onPressed: _busyTinyAsr ? null : _downloadTinyAsrModels,
+                  icon: const Icon(Icons.download_outlined),
+                  label: Text(
+                    _tinyAsrStatus?.modelsInstalled == true
+                        ? 'モデルを再確認 / 更新'
+                        : '日本語モデルをダウンロード (約39MB)',
+                  ),
+                ),
+                if (_tinyAsrStatus?.modelsInstalled == true)
+                  TextButton.icon(
+                    onPressed: _busyTinyAsr ? null : _deleteTinyAsrModels,
+                    icon: const Icon(Icons.delete_outline),
+                    label: const Text('モデル削除'),
+                  ),
+              ],
+            ),
           ],
           TextField(
             controller: _openai,
             decoration: InputDecoration(
-              labelText: isLocal
-                  ? 'OpenAI APIキー（OpenAI Whisper選択時のみ必要）'
-                  : 'OpenAI APIキー（Whisper用・必須）',
+              labelText: isOpenAi
+                  ? 'OpenAI APIキー（Whisper用・必須）'
+                  : 'OpenAI APIキー（Whisper選択時のみ必要）',
             ),
             obscureText: true,
           ),

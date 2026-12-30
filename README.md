@@ -6,9 +6,10 @@ Seeed Studio **reSpeaker Clip** の録音データを Android 端末内で自動
 
 ## 主な特徴
 
-- **端末内オンデバイス文字起こしがデフォルト（無料・API キー不要）**
-  - Android 13 (API 33) 以降のオンデバイス `SpeechRecognizer` (`EXTRA_AUDIO_SOURCE` + `EXTRA_SEGMENTED_SESSION`) を使い、オフラインで文字起こしを実行します（[oquno/local-transcriber](https://github.com/oquno/local-transcriber) のエンジンを内蔵）。
-  - 必要に応じて OpenAI Whisper API (BYOK) への切り替えにも対応。
+- **2種類のオンデバイス文字起こし（無料・API キー不要）＋ OpenAI Whisper API**
+  - **OS標準（Android 13+）**: 端末内蔵 `SpeechRecognizer` (`EXTRA_AUDIO_SOURCE` + `EXTRA_SEGMENTED_SESSION`) を使い、追加モデルなしでオフライン文字起こしを実行します（[oquno/local-transcriber](https://github.com/oquno/local-transcriber) のエンジンを内蔵）。
+  - **TinyASR（端末内・OS 非依存）**: [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr)（Apache-2.0、INT4 Zipformer + Silero VAD + 段落整形）を内蔵。初回のみ設定画面から日本語モデル（約 39 MB）をダウンロードすれば、OS の音声認識サービスに依存せず長時間録音も低メモリ・高速に処理できます。
+  - **OpenAI Whisper API (BYOK)**: クラウド高精度モデルへの切り替えにも対応。
 - **オフライン録音の自動同期＆長時間録音対応**
   - Clip に BLE 接続すると未処理の録音を自動で検出（`AT+LIST`）・取得・文字起こしします。
   - チャンク単位レジューム・CRC32 検証・無通信タイムアウト・別 Isolate での Ogg Opus 結合に対応し、長時間の録音でもリアルタイム進捗バー付きで処理できます。
@@ -25,8 +26,8 @@ Seeed Studio **reSpeaker Clip** の録音データを Android 端末内で自動
 
 ## 動作要件
 
-- **Android 13 (API 33) 以上**（オンデバイス文字起こし利用時。OpenAI Whisper API 利用時は下位バージョンでも可）
-- **arm64-v8a** 端末（リリース APK はサイズ削減のため `arm64-v8a` 専用で約 10 MB）
+- **Android 13 (API 33) 以上**（OS 標準オンデバイス文字起こし利用時。**TinyASR** や OpenAI Whisper API 利用時は下位バージョンでも動作）
+- **arm64-v8a** 端末（リリース APK はサイズ削減のため `arm64-v8a` 専用で約 11 MB）
 - Seeed Studio **reSpeaker Clip**
 
 ## インストール
@@ -72,4 +73,4 @@ flutter build apk --release --target-platform android-arm64 -PapplicationId=com.
 
 - 本プロジェクトは **MIT License**（[LICENSE](LICENSE)）で公開しています。
 - BLE 通信・録音取得には [Seeed-Studio/reSpeaker_Clip](https://github.com/Seeed-Studio/reSpeaker_Clip) の Flutter SDK（Apache-2.0）を使用しています。
-- オンデバイス文字起こしエンジンは [oquno/local-transcriber](https://github.com/oquno/local-transcriber)（MIT）をベースに組み込んでいます。
+- オンデバイス文字起こしエンジンは [oquno/local-transcriber](https://github.com/oquno/local-transcriber)（MIT）および [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr) / [TelegramMessenger/TinyASR](https://huggingface.co/TelegramMessenger/TinyASR)（Apache-2.0）を使用しています。

@@ -123,6 +123,132 @@ class LocalOnDeviceTranscriber implements ProgressTranscriber {
   }
 }
 
+class TinyAsrStatus {
+  final bool nativeAvailable;
+  final int nativeVersion;
+  final bool modelsInstalled;
+  final bool paraInstalled;
+  final int totalBytes;
+  final String message;
+
+  const TinyAsrStatus({
+    required this.nativeAvailable,
+    required this.nativeVersion,
+    required this.modelsInstalled,
+    required this.paraInstalled,
+    required this.totalBytes,
+    required this.message,
+  });
+
+  factory TinyAsrStatus.fromMap(Map<Object?, Object?> map) {
+    return TinyAsrStatus(
+      nativeAvailable: map['nativeAvailable'] as bool? ?? false,
+      nativeVersion: (map['nativeVersion'] as num?)?.toInt() ?? 0,
+      modelsInstalled: map['modelsInstalled'] as bool? ?? false,
+      paraInstalled: map['paraInstalled'] as bool? ?? false,
+      totalBytes: (map['totalBytes'] as num?)?.toInt() ?? 0,
+      message: map['message'] as String? ?? '',
+    );
+  }
+}
+
+/// On-device transcription powered by dkaraush/tinyasr (Apache-2.0, INT4 Zipformer + Silero VAD).
+class TinyAsrTranscriber implements ProgressTranscriber {
+  static const MethodChannel defaultChannel =
+      MethodChannel('com.oquno.respeaker_clip_transcriber/tinyasr');
+
+  final String language;
+  final MethodChannel _channel;
+
+  TinyAsrTranscriber({
+    this.language = 'ja',
+    MethodChannel? channel,
+  }) : _channel = channel ?? defaultChannel;
+
+  Future<TinyAsrStatus> getStatus() async {
+    final result = await _channel.invokeMapMethod<Object?, Object?>('getStatus');
+    return TinyAsrStatus.fromMap(result ?? const {});
+  }
+
+  Future<TinyAsrStatus> downloadModels({
+    void Function(String statusText, double? fraction)? onProgress,
+  }) async {
+    if (onProgress != null) {
+      _channel.setMethodCallHandler((call) async {
+        if (call.method == 'onDownloadProgress' && call.arguments is Map) {
+          final m = Map<Object?, Object?>.from(call.arguments as Map);
+          final text = (m['statusText'] as String? ?? '').trim();
+          final frac = (m['fraction'] as num?)?.toDouble();
+          if (text.isNotEmpty) {
+            onProgress(text, frac?.clamp(0.0, 1.0));
+          }
+        }
+        return null;
+      });
+    }
+    try {
+      final result =
+          await _channel.invokeMapMethod<Object?, Object?>('downloadModels');
+      return TinyAsrStatus.fromMap(result ?? const {});
+    } on PlatformException catch (e) {
+      throw StateError(e.message ?? 'TinyASR モデルダウンロード失敗 (${e.code})');
+    } finally {
+      if (onProgress != null) {
+        _channel.setMethodCallHandler(null);
+      }
+    }
+  }
+
+  Future<TinyAsrStatus> deleteModels() async {
+    final result =
+        await _channel.invokeMapMethod<Object?, Object?>('deleteModels');
+    return TinyAsrStatus.fromMap(result ?? const {});
+  }
+
+  @override
+  Future<String> transcribe(File oggFile) => transcribeWithProgress(oggFile);
+
+  @override
+  Future<String> transcribeWithProgress(
+    File oggFile, {
+    void Function(String statusText, double? progress)? onProgress,
+  }) async {
+    if (onProgress != null) {
+      _channel.setMethodCallHandler((call) async {
+        if (call.method == 'onProgress' && call.arguments is Map) {
+          final m = Map<Object?, Object?>.from(call.arguments as Map);
+          final text = (m['statusText'] as String? ?? '').trim();
+          final pct = (m['progressPercent'] as num?)?.toDouble();
+          if (text.isNotEmpty) {
+            onProgress(text, pct != null ? (pct / 100.0).clamp(0.0, 1.0) : null);
+          }
+        }
+        return null;
+      });
+    }
+    try {
+      final result = await _channel.invokeMapMethod<Object?, Object?>(
+        'transcribe',
+        <String, Object?>{
+          'path': oggFile.path,
+          'language': language,
+        },
+      );
+      return (result?['text'] as String? ?? '').trim();
+    } on PlatformException catch (e) {
+      throw StateError(e.message ?? 'TinyASR 文字起こし失敗 (${e.code})');
+    } finally {
+      if (onProgress != null) {
+        _channel.setMethodCallHandler(null);
+      }
+    }
+  }
+
+  Future<void> cancel() async {
+    await _channel.invokeMethod<void>('cancel');
+  }
+}
+
 /// OpenAI Whisper API transcription (BYOK).
 class WhisperTranscriber implements Transcriber {
   final String apiKey;

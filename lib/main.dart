@@ -618,9 +618,11 @@ class _HomePageState extends State<HomePage> {
             e.transcript.trim().isNotEmpty && e.driveSyncStatus != 'synced')
         .length;
     final badges = <String>[
-      _settings.transcriberBackend == TranscriberBackend.local
-          ? 'ローカル文字起こし'
-          : 'Whisper API',
+      switch (_settings.transcriberBackend) {
+        TranscriberBackend.local => 'OS標準ローカル文字起こし',
+        TranscriberBackend.tinyasr => 'TinyASR (端末内)',
+        TranscriberBackend.openai => 'Whisper API',
+      },
       if (_settings.autoSyncOnConnect) '接続時自動同期 ON',
       if (_settings.driveAutoSyncEnabled && _settings.isDriveSyncConfigured)
         unsyncedDrive > 0
