@@ -1,0 +1,10 @@
+# Copy to android/key.properties (gitignored) to sign release APKs.
+# Without this file, release builds fall back to Android debug signing.
+storeFile=/absolute/path/to/release.jks
+storePassword=your-store-password
+keyAlias=release
+keyPassword=your-key-password
+
+# Optional: override the Android applicationId for your own build / GCP OAuth client.
+# Defaults to com.oquno.respeaker_clip_transcriber (can also be passed via -PapplicationId=...).
+# applicationId=com.example.respeaker_clip_transcriber

@@ -1,0 +1,36 @@
+name: respeaker_clip_transcriber
+description: On-device Android transcriber and auto-sync companion for Seeed reSpeaker Clip.
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: ">=3.6.0 <4.0.0"
+  flutter: ">=3.27.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # Official reSpeaker Clip Flutter SDK (Apache-2.0), pinned by git.
+  sensecraft_voice:
+    git:
+      url: https://github.com/Seeed-Studio/reSpeaker_Clip.git
+      path: mobile/sdk/flutter
+  http: ^1.2.2
+  mailer: ^6.4.1
+  enough_mail: ^2.1.7
+  flutter_tts: ^4.2.0
+  flutter_secure_storage: ^9.2.2
+  shared_preferences: ^2.3.2
+  path_provider: ^2.1.4
+  path: ^1.9.0
+  permission_handler: ^11.3.1
+  flutter_foreground_task: ^8.13.0
+  uuid: ^4.5.1
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true

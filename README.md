@@ -1,0 +1,75 @@
+# reSpeaker Clip Transcriber
+
+Seeed Studio **reSpeaker Clip** の録音データを Android 端末内で自動文字起こしし、Google Drive・Webhook・端末フォルダ・メール等へ自由に連携できるオープンソース Android アプリです（Flutter + Kotlin）。
+
+> On-device Android 13+ speech-to-text & auto-sync companion app for **Seeed reSpeaker Clip**.
+
+## 主な特徴
+
+- **端末内オンデバイス文字起こしがデフォルト（無料・API キー不要）**
+  - Android 13 (API 33) 以降のオンデバイス `SpeechRecognizer` (`EXTRA_AUDIO_SOURCE` + `EXTRA_SEGMENTED_SESSION`) を使い、オフラインで文字起こしを実行します（[oquno/local-transcriber](https://github.com/oquno/local-transcriber) エンジンを内蔵）。
+  - 必要に応じて OpenAI Whisper API (BYOK) への切り替えにも対応。
+- **オフライン録音の自動同期＆長時間録音対応**
+  - Clip に BLE 接続すると未処理の録音を自動で検出（`AT+LIST`）・取得・文字起こしします。
+  - チャンク単位レジューム・CRC32 検証・無通信タイムアウト・別 Isolate での Ogg Opus 結合に対応し、長時間の録音でもリアルタイム進捗バー付きで処理できます。
+  - ホーム右上の SD カードアイコンから、Clip 本体内の全録音を確認・個別取得できます。
+- **柔軟な出力・自動同期**
+  - **Google Drive 全件自動同期**: 1タップ Google ログイン（Play Services `AuthorizationClient` / `drive.file` スコープ）、Google Apps Script Web アプリ（GCP 不要）、Drive REST API v3 の 3 方式に対応。
+  - **任意 Webhook**: JSON / Slack / Discord フォーマット＋カスタム HTTP ヘッダー（n8n / Make / 自前サーバ等）。
+  - **端末フォルダ自動保存 (SAF)**: 選択したフォルダへ `.txt` / `.md` を自動保存。
+  - **コピー・共有・個別保存**: 長押し部分選択、ワンタップコピー、Android 共有、Google Drive / SAF 保存。
+  - **メール送信＆返信読み上げ（任意）**: Gmail SMTP/IMAP と任意の送信先メールアドレスを設定した場合のみ有効化可能（デフォルト OFF）。
+- **Clip / スマホのストレージ管理**
+  - Clip 本体の録音件数・バイト単位サイズ・SD 空き容量確認、同期済みデータ掃除（`AT+GC`）、Clip 側自動削除日数（`AT+AUTODEL`）、安全な同期後自動削除（デフォルト OFF）。
+  - スマホ内の音声キャッシュ確認・削除（文字起こし履歴は保持）。
+
+## 動作要件
+
+- **Android 13 (API 33) 以上**（オンデバイス文字起こし利用時。OpenAI Whisper API 利用時は下位バージョンでも可）
+- **arm64-v8a** 端末（リリース APK はサイズ削減のため `arm64-v8a` 専用で約 10 MB）
+- Seeed Studio **reSpeaker Clip**
+
+## インストール
+
+[GitHub Releases](../../releases) から最新の `respeaker-clip-transcriber-vX.Y.Z-arm64.apk` をダウンロードして Android 端末にインストールしてください。
+
+- オンデバイス文字起こしは、初回利用時に端末の日本語音声モデルが導入されている必要があります（設定画面の「端末対応を確認」で確認できます）。
+
+## ソースからビルドする
+
+```bash
+flutter pub get
+flutter test
+flutter build apk --release --target-platform android-arm64 --obfuscate --split-debug-info=build/app/outputs/symbols
+```
+
+### 署名キーとパッケージ名 (`applicationId`) のカスタマイズ
+
+このリポジトリには署名キーやクライアントシークレットは一切含まれていません。
+
+- デフォルトの `applicationId` は `com.oquno.respeaker_clip_transcriber` です。`android/key.properties` がない場合は Android デバッグ鍵で署名されます。
+- 自分の署名キーや独自 `applicationId` でビルドしたい場合は、`android/key.properties.example` を `android/key.properties` にコピーして設定してください（`android/key.properties` は `.gitignore` 済みです）。
+- Gradle プロパティで上書きすることもできます：
+
+```bash
+flutter build apk --release --target-platform android-arm64 -PapplicationId=com.example.clip_transcriber
+```
+
+`TranscriptExportProvider` の ContentProvider authority は `${applicationId}.export_provider` として動的に構成されるため、`applicationId` を変更しても他のビルドと競合しません。
+
+## Google Drive 自動同期のセットアップ
+
+設定画面で以下の 3 方式から選べます：
+
+1. **Google Apps Script（最も簡単・GCP 不要）**
+   - 設定画面の「Apps Scriptコードをコピー」からコードをコピーし、[script.google.com](https://script.google.com/) で Web アプリとしてデプロイ（アクセス権: 全員）して URL を貼るだけで使えます。
+2. **Google アカウント 1タップログイン（Play Services `AuthorizationClient`）**
+   - 自分でビルド・配布するアプリで 1タップログインを使う場合は、Google Cloud Console で Google Drive API を有効化し、OAuth 同意画面を設定したうえで **Android 向け OAuth クライアント ID** にビルドの **パッケージ名（`applicationId`）と署名証明書の SHA-1** を登録してください（コード側にクライアント ID やシークレットを埋め込む必要はありません）。
+3. **Google Drive API 直接 (OAuth Refresh Token)**
+   - 既存の OAuth クライアントとリフレッシュトークンを使って直接アップロードします。
+
+## クレジット・ライセンス
+
+- 本プロジェクトは **MIT License**（[LICENSE](LICENSE)）で公開しています。
+- BLE 通信・録音取得には [Seeed-Studio/reSpeaker_Clip](https://github.com/Seeed-Studio/reSpeaker_Clip) の Flutter SDK（Apache-2.0）を使用しています。
+- オンデバイス文字起こしエンジンは [oquno/local-transcriber](https://github.com/oquno/local-transcriber) をベースに組み込んでいます。
