@@ -5,7 +5,6 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Ported from oquno/local-transcriber.
  * Lightweight diagnostics logger that aggregates high-frequency recognition callbacks.
  */
 internal class DiagnosticsLogger(

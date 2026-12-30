@@ -53,8 +53,8 @@ class LocalTranscriberSupport {
   }
 }
 
-/// On-device Android 13+ transcription powered by the embedded
-/// oquno/local-transcriber engine (MediaExtractor/MediaCodec -> PCM16 16kHz ->
+/// On-device Android 13+ transcription powered by the embedded streaming STT
+/// engine (MediaExtractor/MediaCodec -> PCM16 16kHz ->
 /// SpeechRecognizer.createOnDeviceSpeechRecognizer with EXTRA_AUDIO_SOURCE).
 class LocalOnDeviceTranscriber implements ProgressTranscriber {
   static const MethodChannel defaultChannel =

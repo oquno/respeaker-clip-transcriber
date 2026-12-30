@@ -5,7 +5,6 @@ import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.min
 
 /**
- * Ported from oquno/local-transcriber.
  * Thread-safe bounded ring buffer for streaming PCM bytes from decoder to pipe writer
  * with backpressure, EOF propagation, error propagation, and deadlock-free cancellation.
  */

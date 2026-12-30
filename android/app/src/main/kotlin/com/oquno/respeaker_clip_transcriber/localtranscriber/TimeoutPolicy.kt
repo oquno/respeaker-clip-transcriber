@@ -1,7 +1,6 @@
 package com.oquno.respeaker_clip_transcriber.localtranscriber
 
 /**
- * Ported from oquno/local-transcriber.
  * Evaluates stall and post-EOF inactivity timeouts for a streaming recognition session.
  */
 internal object TimeoutPolicy {

@@ -7,7 +7,6 @@ import java.util.Date
 import java.util.Locale
 
 /**
- * Ported from oquno/local-transcriber.
  * Persists finalized transcription segments incrementally to app-private storage.
  */
 internal object TranscriptStore {

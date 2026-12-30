@@ -7,7 +7,7 @@ Seeed Studio **reSpeaker Clip** の録音データを Android 端末内で自動
 ## 主な特徴
 
 - **端末内オンデバイス文字起こしがデフォルト（無料・API キー不要）**
-  - Android 13 (API 33) 以降のオンデバイス `SpeechRecognizer` (`EXTRA_AUDIO_SOURCE` + `EXTRA_SEGMENTED_SESSION`) を使い、オフラインで文字起こしを実行します（[oquno/local-transcriber](https://github.com/oquno/local-transcriber) エンジンを内蔵）。
+  - Android 13 (API 33) 以降のオンデバイス `SpeechRecognizer` (`EXTRA_AUDIO_SOURCE` + `EXTRA_SEGMENTED_SESSION`) を使い、オフラインで文字起こしを実行します。
   - 必要に応じて OpenAI Whisper API (BYOK) への切り替えにも対応。
 - **オフライン録音の自動同期＆長時間録音対応**
   - Clip に BLE 接続すると未処理の録音を自動で検出（`AT+LIST`）・取得・文字起こしします。
@@ -72,4 +72,3 @@ flutter build apk --release --target-platform android-arm64 -PapplicationId=com.
 
 - 本プロジェクトは **MIT License**（[LICENSE](LICENSE)）で公開しています。
 - BLE 通信・録音取得には [Seeed-Studio/reSpeaker_Clip](https://github.com/Seeed-Studio/reSpeaker_Clip) の Flutter SDK（Apache-2.0）を使用しています。
-- オンデバイス文字起こしエンジンは [oquno/local-transcriber](https://github.com/oquno/local-transcriber) をベースに組み込んでいます。

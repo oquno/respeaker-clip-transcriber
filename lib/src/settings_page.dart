@@ -475,7 +475,7 @@ class _SettingsPageState extends State<SettingsPage> {
           if (isLocal) ...[
             const SizedBox(height: 8),
             Text(
-              'Android 13+ の端末内オンデバイス音声認識（local-transcriber 実装）を使います。OpenAI APIキーは不要です。',
+              'Android 13+ の端末内オンデバイス音声認識を使います。OpenAI APIキーは不要です。',
               style: Theme.of(context).textTheme.bodySmall,
             ),
             SwitchListTile(

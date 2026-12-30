@@ -21,7 +21,6 @@ import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * Ported from oquno/local-transcriber.
  * Streaming on-device transcription engine using Android 13+ SpeechRecognizer
  * with EXTRA_AUDIO_SOURCE and EXTRA_SEGMENTED_SESSION.
  *

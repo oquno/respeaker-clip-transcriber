@@ -17,7 +17,7 @@ import io.flutter.plugin.common.MethodChannel
 import java.io.File
 
 /**
- * Flutter MethodChannel bridge for the embedded oquno/local-transcriber engine.
+ * Flutter MethodChannel bridge for the embedded on-device transcription engine.
  * Serializes transcription requests FIFO on the main looper.
  */
 class LocalTranscriberChannel(

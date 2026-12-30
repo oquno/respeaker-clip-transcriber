@@ -14,7 +14,6 @@ import java.nio.ByteOrder
 import kotlin.math.min
 
 /**
- * Ported from oquno/local-transcriber.
  * Converts the first audio track to headerless signed PCM16 LE, 16 kHz mono.
  */
 internal object PcmDecoder {
