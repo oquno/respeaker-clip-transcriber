@@ -60,7 +60,7 @@ class Settings {
   bool exportMarkdown = false;
 
   bool driveAutoSyncEnabled = false;
-  DriveSyncMode driveSyncMode = DriveSyncMode.googleAccount;
+  DriveSyncMode driveSyncMode = DriveSyncMode.appsScript;
   bool driveAccountAuthorized = false;
   String driveFolderName = 'reSpeaker-Clip';
   String driveScriptUrl = '';

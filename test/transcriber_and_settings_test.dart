@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:respeaker_clip_transcriber/src/google_drive_sync.dart';
 import 'package:respeaker_clip_transcriber/src/history.dart';
 import 'package:respeaker_clip_transcriber/src/settings.dart';
 import 'package:respeaker_clip_transcriber/src/transcriber.dart';
@@ -13,6 +14,13 @@ void main() {
     test('defaults to local transcriber and sendAll=false so it works without credentials', () {
       final settings = Settings();
       expect(settings.recipientEmail, isEmpty);
+      expect(settings.driveSyncMode, DriveSyncMode.appsScript);
+      expect(DriveSyncMode.fromStorage(null), DriveSyncMode.appsScript);
+      expect(
+        DriveSyncMode.fromStorage('google_account'),
+        DriveSyncMode.googleAccount,
+      );
+      expect(DriveSyncMode.fromStorage('oauth_api'), DriveSyncMode.oauthApi);
       expect(settings.transcriberBackend, TranscriberBackend.local);
       expect(settings.localPaced, isFalse);
       expect(settings.sendAll, isFalse);

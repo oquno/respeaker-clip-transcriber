@@ -20,9 +20,9 @@ enum DriveSyncMode {
 
   static DriveSyncMode fromStorage(String? value) {
     return switch (value) {
-      'apps_script' => DriveSyncMode.appsScript,
+      'google_account' => DriveSyncMode.googleAccount,
       'oauth_api' => DriveSyncMode.oauthApi,
-      _ => DriveSyncMode.googleAccount,
+      _ => DriveSyncMode.appsScript,
     };
   }
 }

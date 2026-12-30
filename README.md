@@ -59,12 +59,12 @@ flutter build apk --release --target-platform android-arm64 -PapplicationId=com.
 
 ## Google Drive 自動同期のセットアップ
 
-設定画面で以下の 3 方式から選べます：
+設定画面で以下の 3 方式から選べます（デフォルトは **Google Apps Script**）：
 
-1. **Google Apps Script（最も簡単・GCP 不要）**
-   - 設定画面の「Apps Scriptコードをコピー」からコードをコピーし、[script.google.com](https://script.google.com/) で Web アプリとしてデプロイ（アクセス権: 全員）して URL を貼るだけで使えます。
-2. **Google アカウント 1タップログイン（Play Services `AuthorizationClient`）**
-   - 自分でビルド・配布するアプリで 1タップログインを使う場合は、Google Cloud Console で Google Drive API を有効化し、OAuth 同意画面を設定したうえで **Android 向け OAuth クライアント ID** にビルドの **パッケージ名（`applicationId`）と署名証明書の SHA-1** を登録してください（コード側にクライアント ID やシークレットを埋め込む必要はありません）。
+1. **Google Apps Script（推奨・配布 APK でそのまま利用可能・GCP 不要）**
+   - 設定画面の「Apps Scriptコードをコピー」からコードをコピーし、[script.google.com](https://script.google.com/) で Web アプリとしてデプロイ（アクセス権: 全員）して URL を貼るだけで使えます。GCP プロジェクトや OAuth 審査は不要です。
+2. **Google アカウント 1タップログイン（自前ビルド向け・Play Services `AuthorizationClient`）**
+   - 公開配布 APK には OAuth 審査済み GCP プロジェクトを紐付けていないため、1タップログインを使いたい場合は自前ビルドのうえで Google Cloud Console にて Google Drive API を有効化し、**Android 向け OAuth クライアント ID** に自身の **パッケージ名（`applicationId`）と署名証明書の SHA-1** を登録してください（コード側にクライアント ID やシークレットを埋め込む必要はありません）。
 3. **Google Drive API 直接 (OAuth Refresh Token)**
    - 既存の OAuth クライアントとリフレッシュトークンを使って直接アップロードします。
 

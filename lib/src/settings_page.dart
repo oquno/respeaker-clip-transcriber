@@ -528,14 +528,14 @@ class _SettingsPageState extends State<SettingsPage> {
           SegmentedButton<DriveSyncMode>(
             segments: const [
               ButtonSegment(
-                value: DriveSyncMode.googleAccount,
-                label: Text('Google'),
-                icon: Icon(Icons.account_circle_outlined),
-              ),
-              ButtonSegment(
                 value: DriveSyncMode.appsScript,
                 label: Text('Script'),
                 icon: Icon(Icons.bolt),
+              ),
+              ButtonSegment(
+                value: DriveSyncMode.googleAccount,
+                label: Text('Google'),
+                icon: Icon(Icons.account_circle_outlined),
               ),
               ButtonSegment(
                 value: DriveSyncMode.oauthApi,
@@ -559,7 +559,7 @@ class _SettingsPageState extends State<SettingsPage> {
             Text(
               _driveAccountAuthorized
                   ? '連携済み: 文字起こし完了時に自動でGoogle Driveへ保存します（drive.file 最小権限）。'
-                  : 'Googleアカウントでログインすると、すべての文字起こしを自動でGoogle Driveフォルダへ保存します（このアプリが作成したファイルのみアクセス可能）。',
+                  : '自前ビルド＋自身のGCPプロジェクト（Android OAuthクライアント登録済み）向けの1タップ連携です。配布APKをそのまま使う場合は「Script」タブ（GCP不要）をご利用ください。',
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 8),
@@ -586,7 +586,7 @@ class _SettingsPageState extends State<SettingsPage> {
           ] else if (isAppsScript) ...[
             const SizedBox(height: 8),
             Text(
-              '手順: ①下のボタンでコードをコピー → script.google.com に貼り付け → ②「デプロイ」→「新しいデプロイ」→「ウェブアプリ」（アクセスできるユーザー: 全員）→ ③発行されたURLを下に貼り付け',
+              '【おすすめ・GCP不要】①下のボタンでコードをコピー → script.google.com に貼り付け → ②「デプロイ」→「新しいデプロイ」→「ウェブアプリ」（アクセスできるユーザー: 全員）→ ③発行されたURLを下に貼り付け',
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 8),
