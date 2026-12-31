@@ -80,6 +80,30 @@ class ClipGcResult {
   });
 }
 
+class ClipBatteryStatus {
+  final int battery;
+  final int? socRaw;
+  final bool charging;
+  final bool vbus;
+  final int? voltageMv;
+  final int? tempC;
+  final bool complete;
+  final bool recording;
+  final DateTime timestamp;
+
+  const ClipBatteryStatus({
+    required this.battery,
+    this.socRaw,
+    required this.charging,
+    this.vbus = false,
+    this.voltageMv,
+    this.tempC,
+    this.complete = false,
+    this.recording = false,
+    required this.timestamp,
+  });
+}
+
 class ClipDownloadProgress {
   final int completedFiles;
   final int? totalFiles;
@@ -152,17 +176,28 @@ class ClipLink {
   final _stoppedSessions = StreamController<String>.broadcast();
   final _connected = StreamController<void>.broadcast();
   final _status = StreamController<String>.broadcast();
+  final _batteryUpdates = StreamController<ClipBatteryStatus>.broadcast();
+  final _batteryLowEvents = StreamController<int?>.broadcast();
 
   SenseCraftVoiceConnection? _connection;
   AtTransport? _at;
   RecordingSession? _session;
   StreamSubscription<DeviceEvent>? _eventSub;
+  StreamSubscription<int>? _batterySub;
+  Timer? _batteryPollTimer;
+  DateTime? _lastBatteryAtQuery;
+  ClipBatteryStatus? _lastBattery;
+  bool _isRecording = false;
+  bool _isDownloading = false;
   bool _running = false;
   String? deviceId;
 
   Stream<String> get stoppedSessions => _stoppedSessions.stream;
   Stream<void> get connected => _connected.stream;
   Stream<String> get status => _status.stream;
+  Stream<ClipBatteryStatus> get batteryUpdates => _batteryUpdates.stream;
+  Stream<int?> get batteryLowEvents => _batteryLowEvents.stream;
+  ClipBatteryStatus? get lastBattery => _lastBattery;
   bool get isConnected => _connection != null && _session != null;
 
   Future<void> start({String? preferredDeviceId}) async {
@@ -185,8 +220,47 @@ class ClipLink {
         backoff = const Duration(seconds: 2);
         _eventSub = _session!.deviceEvents.listen(_onEvent);
 
-        // Best-effort RTC sync on connect so new recordings get accurate timestamps.
+        // Subscribe to BLE Battery Service (0x2A19) push notifications when supported.
+        _batterySub = connection.batteryLevelStream?.listen((pct) {
+          final clamped = pct.clamp(0, 100);
+          final prev = _lastBattery;
+          if (prev == null || prev.battery != clamped) {
+            final quick = ClipBatteryStatus(
+              battery: clamped,
+              socRaw: prev?.socRaw,
+              charging: prev?.charging ?? false,
+              vbus: prev?.vbus ?? false,
+              voltageMv: prev?.voltageMv,
+              tempC: prev?.tempC,
+              complete: prev?.complete ?? false,
+              recording: _isRecording,
+              timestamp: DateTime.now(),
+            );
+            _lastBattery = quick;
+            _batteryUpdates.add(quick);
+            final now = DateTime.now();
+            if (!_isDownloading &&
+                (_lastBatteryAtQuery == null ||
+                    now.difference(_lastBatteryAtQuery!) >=
+                        const Duration(seconds: 30))) {
+              unawaited(_refreshBatterySafe());
+            }
+          }
+        });
+
+        // Periodic AT+BATT poll (every 10 min) for charging/voltage/temp and smooth trend points.
+        _batteryPollTimer = Timer.periodic(
+          const Duration(minutes: 10),
+          (_) {
+            if (!_isDownloading) {
+              unawaited(_refreshBatterySafe());
+            }
+          },
+        );
+
+        // Best-effort RTC sync & initial battery read on connect.
         unawaited(_session!.syncDeviceTime());
+        unawaited(_refreshBatterySafe());
         _connected.add(null);
 
         // Wait until disconnect.
@@ -200,8 +274,13 @@ class ClipLink {
             ? const Duration(seconds: 60)
             : backoff * 2;
       } finally {
+        _batteryPollTimer?.cancel();
+        _batteryPollTimer = null;
+        await _batterySub?.cancel();
+        _batterySub = null;
         await _eventSub?.cancel();
         _eventSub = null;
+        _isRecording = false;
         _session = null;
         _at = null;
         _connection = null;
@@ -224,11 +303,70 @@ class ClipLink {
   }
 
   void _onEvent(DeviceEvent event) {
-    if (event is DeviceRecordingStateEvent &&
-        event.state == DeviceRecordingState.idle &&
-        event.sessionId != null) {
-      _stoppedSessions.add(event.sessionId!);
+    if (event is DeviceRecordingStateEvent) {
+      _isRecording = event.state == DeviceRecordingState.recording;
+      if (event.state == DeviceRecordingState.idle && event.sessionId != null) {
+        _stoppedSessions.add(event.sessionId!);
+      }
+      return;
     }
+    if (event is DeviceBatteryLowEvent) {
+      _batteryLowEvents.add(event.level);
+      if (!_isDownloading) {
+        unawaited(_refreshBatterySafe());
+      }
+    }
+  }
+
+  Future<void> _refreshBatterySafe() async {
+    try {
+      await getBatteryStatus();
+    } catch (_) {}
+  }
+
+  /// Queries Clip battery telemetry (`AT+BATT`), falling back to `AT+GSTAT`
+  /// on older firmware that lacks `AT+BATT`.
+  Future<ClipBatteryStatus?> getBatteryStatus({
+    Duration timeout = const Duration(seconds: 6),
+  }) async {
+    final at = _at;
+    final session = _session;
+    if (at == null && session == null) return null;
+    _lastBatteryAtQuery = DateTime.now();
+    if (at != null) {
+      try {
+        final resp = await at.send('AT+BATT', timeout: timeout);
+        if (resp['ok'] == true) {
+          final parsed = parseBatteryResponse(
+            resp,
+            recording: _isRecording,
+          );
+          if (parsed != null) {
+            _lastBattery = parsed;
+            _batteryUpdates.add(parsed);
+            return parsed;
+          }
+        }
+      } catch (_) {}
+    }
+    if (session != null) {
+      try {
+        final st = await session.getStatus(timeout: timeout);
+        final pct = st.batteryPercent;
+        if (pct != null) {
+          final status = ClipBatteryStatus(
+            battery: pct.clamp(0, 100),
+            charging: st.isCharging ?? false,
+            recording: st.isRecording || _isRecording,
+            timestamp: DateTime.now(),
+          );
+          _lastBattery = status;
+          _batteryUpdates.add(status);
+          return status;
+        }
+      } catch (_) {}
+    }
+    return null;
   }
 
   /// Returns the currently active recording/paused session ID on the Clip,
@@ -332,153 +470,159 @@ class ClipLink {
       await dir.create(recursive: true);
     }
 
-    final details = await getSessionDetails(sessionId);
-    int? expectedFiles = details?.files;
-    int? expectedBytes = details?.sizeBytes;
+    _isDownloading = true;
+    try {
+      final details = await getSessionDetails(sessionId);
+      int? expectedFiles = details?.files;
+      int? expectedBytes = details?.sizeBytes;
 
-    var consecutiveNoProgress = 0;
-    Object? lastError;
-    StackTrace? lastStack;
+      var consecutiveNoProgress = 0;
+      Object? lastError;
+      StackTrace? lastStack;
 
-    for (var seg = 0; seg < maxTotalSegments; seg++) {
-      final diskState = await _inspectLocalOpusSlices(dir);
-      final expFilesBefore = expectedFiles;
-      if (expFilesBefore != null &&
-          expFilesBefore > 0 &&
-          diskState.completeCount >= expFilesBefore &&
-          diskState.missingIndices.isEmpty) {
-        onProgress?.call(ClipDownloadProgress(
-          completedFiles: diskState.completeCount,
-          totalFiles: expectedFiles,
-          receivedBytes: diskState.completeBytes,
-          totalBytes: expectedBytes ?? diskState.completeBytes,
-        ));
-        return dir;
-      }
-
-      final startFile = await resolveSessionResumeStartFile(
-        sessionDirPath: dir.path,
-      );
-      final beforeCount = diskState.completeCount;
-      final beforeBytes = diskState.completeBytes;
-      var completedThisSeg = 0;
-      var completedBytesThisSeg = 0;
-      var inFlightBytes = 0;
-      String? currentFile;
-      var lastEmitMs = 0;
-
-      void emitProgress({bool force = false}) {
-        if (onProgress == null) return;
-        final now = DateTime.now().millisecondsSinceEpoch;
-        if (!force && now - lastEmitMs < 500) return;
-        lastEmitMs = now;
-        onProgress(ClipDownloadProgress(
-          completedFiles: beforeCount + completedThisSeg,
-          totalFiles: expectedFiles,
-          receivedBytes: beforeBytes + completedBytesThisSeg + inFlightBytes,
-          totalBytes: expectedBytes,
-          currentFile: currentFile,
-        ));
-      }
-
-      emitProgress(force: true);
-
-      try {
-        final transferDone = await _runDownloadSegment(
-          session: session,
-          sessionId: sessionId,
-          dir: dir,
-          startFile: startFile,
-          inactivityTimeout: inactivityTimeout,
-          onStarted: (files, bytes) {
-            if (expectedFiles == null && files != null && files > 0) {
-              expectedFiles = beforeCount + files;
-            }
-            if (expectedBytes == null && bytes != null && bytes > 0) {
-              expectedBytes = beforeBytes + bytes;
-            }
-            emitProgress(force: true);
-          },
-          onFileStarted: (filename) {
-            currentFile = filename;
-            inFlightBytes = 0;
-            emitProgress(force: true);
-          },
-          onFileProgress: (received) {
-            inFlightBytes = received;
-            emitProgress();
-          },
-          onFileCompleted: (bytesLen) {
-            completedThisSeg++;
-            completedBytesThisSeg += bytesLen;
-            inFlightBytes = 0;
-            emitProgress(force: true);
-          },
-        );
-
-        final afterState = await _inspectLocalOpusSlices(dir);
-        final allExpectedPresent = expectedFiles != null &&
-            expectedFiles! > 0 &&
-            afterState.completeCount >= expectedFiles! &&
-            afterState.missingIndices.isEmpty;
-
-        if (allExpectedPresent ||
-            (transferDone &&
-                (expectedFiles == null ||
-                    afterState.completeCount >= expectedFiles!) &&
-                afterState.completeCount > 0)) {
+      for (var seg = 0; seg < maxTotalSegments; seg++) {
+        final diskState = await _inspectLocalOpusSlices(dir);
+        final expFilesBefore = expectedFiles;
+        if (expFilesBefore != null &&
+            expFilesBefore > 0 &&
+            diskState.completeCount >= expFilesBefore &&
+            diskState.missingIndices.isEmpty) {
           onProgress?.call(ClipDownloadProgress(
-            completedFiles: afterState.completeCount,
-            totalFiles: expectedFiles ?? afterState.completeCount,
-            receivedBytes: afterState.completeBytes,
-            totalBytes: expectedBytes ?? afterState.completeBytes,
+            completedFiles: diskState.completeCount,
+            totalFiles: expectedFiles,
+            receivedBytes: diskState.completeBytes,
+            totalBytes: expectedBytes ?? diskState.completeBytes,
           ));
           return dir;
         }
 
-        if (afterState.completeCount > beforeCount) {
-          consecutiveNoProgress = 0;
-        } else {
-          consecutiveNoProgress++;
-          lastError = const RecordingException(
-            '転送が途中で終了しました（再試行します）',
+        final startFile = await resolveSessionResumeStartFile(
+          sessionDirPath: dir.path,
+        );
+        final beforeCount = diskState.completeCount;
+        final beforeBytes = diskState.completeBytes;
+        var completedThisSeg = 0;
+        var completedBytesThisSeg = 0;
+        var inFlightBytes = 0;
+        String? currentFile;
+        var lastEmitMs = 0;
+
+        void emitProgress({bool force = false}) {
+          if (onProgress == null) return;
+          final now = DateTime.now().millisecondsSinceEpoch;
+          if (!force && now - lastEmitMs < 500) return;
+          lastEmitMs = now;
+          onProgress(ClipDownloadProgress(
+            completedFiles: beforeCount + completedThisSeg,
+            totalFiles: expectedFiles,
+            receivedBytes: beforeBytes + completedBytesThisSeg + inFlightBytes,
+            totalBytes: expectedBytes,
+            currentFile: currentFile,
+          ));
+        }
+
+        emitProgress(force: true);
+
+        try {
+          final transferDone = await _runDownloadSegment(
+            session: session,
+            sessionId: sessionId,
+            dir: dir,
+            startFile: startFile,
+            inactivityTimeout: inactivityTimeout,
+            onStarted: (files, bytes) {
+              if (expectedFiles == null && files != null && files > 0) {
+                expectedFiles = beforeCount + files;
+              }
+              if (expectedBytes == null && bytes != null && bytes > 0) {
+                expectedBytes = beforeBytes + bytes;
+              }
+              emitProgress(force: true);
+            },
+            onFileStarted: (filename) {
+              currentFile = filename;
+              inFlightBytes = 0;
+              emitProgress(force: true);
+            },
+            onFileProgress: (received) {
+              inFlightBytes = received;
+              emitProgress();
+            },
+            onFileCompleted: (bytesLen) {
+              completedThisSeg++;
+              completedBytesThisSeg += bytesLen;
+              inFlightBytes = 0;
+              emitProgress(force: true);
+            },
           );
-          if (consecutiveNoProgress >= maxConsecutiveNoProgress) {
-            throw lastError;
+
+          final afterState = await _inspectLocalOpusSlices(dir);
+          final allExpectedPresent = expectedFiles != null &&
+              expectedFiles! > 0 &&
+              afterState.completeCount >= expectedFiles! &&
+              afterState.missingIndices.isEmpty;
+
+          if (allExpectedPresent ||
+              (transferDone &&
+                  (expectedFiles == null ||
+                      afterState.completeCount >= expectedFiles!) &&
+                  afterState.completeCount > 0)) {
+            onProgress?.call(ClipDownloadProgress(
+              completedFiles: afterState.completeCount,
+              totalFiles: expectedFiles ?? afterState.completeCount,
+              receivedBytes: afterState.completeBytes,
+              totalBytes: expectedBytes ?? afterState.completeBytes,
+            ));
+            return dir;
+          }
+
+          if (afterState.completeCount > beforeCount) {
+            consecutiveNoProgress = 0;
+          } else {
+            consecutiveNoProgress++;
+            lastError = const RecordingException(
+              '転送が途中で終了しました（再試行します）',
+            );
+            if (consecutiveNoProgress >= maxConsecutiveNoProgress) {
+              throw lastError;
+            }
+          }
+        } catch (e, st) {
+          lastError = e;
+          lastStack = st;
+          // If resume asked for a file past the end because all chunks are already on disk,
+          // verify local chunks before treating as fatal.
+          final afterState = await _inspectLocalOpusSlices(dir);
+          if (expectedFiles != null &&
+              expectedFiles! > 0 &&
+              afterState.completeCount >= expectedFiles! &&
+              afterState.missingIndices.isEmpty) {
+            return dir;
+          }
+          if (afterState.completeCount > beforeCount) {
+            consecutiveNoProgress = 0;
+          } else {
+            consecutiveNoProgress++;
+          }
+          try {
+            await session.cancel();
+          } catch (_) {}
+          if (!isConnected ||
+              consecutiveNoProgress >= maxConsecutiveNoProgress) {
+            Error.throwWithStackTrace(e, st);
           }
         }
-      } catch (e, st) {
-        lastError = e;
-        lastStack = st;
-        // If resume asked for a file past the end because all chunks are already on disk,
-        // verify local chunks before treating as fatal.
-        final afterState = await _inspectLocalOpusSlices(dir);
-        if (expectedFiles != null &&
-            expectedFiles! > 0 &&
-            afterState.completeCount >= expectedFiles! &&
-            afterState.missingIndices.isEmpty) {
-          return dir;
-        }
-        if (afterState.completeCount > beforeCount) {
-          consecutiveNoProgress = 0;
-        } else {
-          consecutiveNoProgress++;
-        }
-        try {
-          await session.cancel();
-        } catch (_) {}
-        if (!isConnected || consecutiveNoProgress >= maxConsecutiveNoProgress) {
-          Error.throwWithStackTrace(e, st);
-        }
+
+        await Future<void>.delayed(const Duration(milliseconds: 800));
       }
 
-      await Future<void>.delayed(const Duration(milliseconds: 800));
+      if (lastError != null) {
+        Error.throwWithStackTrace(lastError, lastStack ?? StackTrace.current);
+      }
+      throw const RecordingException('ダウンロードが完了しませんでした');
+    } finally {
+      _isDownloading = false;
     }
-
-    if (lastError != null) {
-      Error.throwWithStackTrace(lastError, lastStack ?? StackTrace.current);
-    }
-    throw const RecordingException('ダウンロードが完了しませんでした');
   }
 
   Future<({int completeCount, int completeBytes, List<int> missingIndices})>
@@ -700,6 +844,10 @@ class ClipLink {
 
   Future<void> stop() async {
     _running = false;
+    _batteryPollTimer?.cancel();
+    _batteryPollTimer = null;
+    await _batterySub?.cancel();
+    _batterySub = null;
     await _eventSub?.cancel();
     final conn = _connection;
     if (conn != null) await _sdk.disconnect(conn);
@@ -830,6 +978,29 @@ class ClipLink {
       removed: _asInt(m['removed']) ?? 0,
       empty: _asInt(m['empty']) ?? 0,
       synced: _asInt(m['synced']) ?? 0,
+    );
+  }
+
+  /// Parses an `AT+BATT` JSON response from Clip firmware.
+  static ClipBatteryStatus? parseBatteryResponse(
+    Map<String, dynamic> resp, {
+    bool recording = false,
+    DateTime? timestamp,
+  }) {
+    final data = resp['data'];
+    final m = data is Map ? Map<String, dynamic>.from(data) : resp;
+    final rawBattery = _asInt(m['battery'] ?? m['level'] ?? m['soc']);
+    if (rawBattery == null) return null;
+    return ClipBatteryStatus(
+      battery: rawBattery.clamp(0, 100),
+      socRaw: _asInt(m['soc_raw'])?.clamp(0, 100),
+      charging: m['charging'] == true,
+      vbus: m['vbus'] == true,
+      voltageMv: _asInt(m['voltage']),
+      tempC: _asInt(m['temp']),
+      complete: m['complete'] == true,
+      recording: recording,
+      timestamp: timestamp ?? DateTime.now(),
     );
   }
 }

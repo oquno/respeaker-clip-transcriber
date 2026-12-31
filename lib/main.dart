@@ -4,6 +4,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
 
+import 'src/battery_sheet.dart';
+import 'src/battery_tracker.dart';
 import 'src/clip_link.dart';
 import 'src/exporter.dart';
 import 'src/foreground.dart';
@@ -42,6 +44,9 @@ class _HomePageState extends State<HomePage> {
   final _settings = Settings();
   final _history = HistoryStore();
   final _clip = ClipLink();
+  final _batteryTracker = BatteryTracker();
+  final _batteryAlertEvaluator = BatteryAlertEvaluator();
+  final _batteryAlertNotifier = BatteryAlertNotifier();
   final _speaker = Speaker();
   final _exporter = TranscriptExporter();
   late final Pipeline _pipeline;
@@ -87,10 +92,36 @@ class _HomePageState extends State<HomePage> {
   Future<void> _init() async {
     await _settings.load();
     await _history.init();
+    await _batteryTracker.init();
     await _refresh();
     _clip.status.listen((s) {
       // Do not overwrite active download/transcription progress on BLE status updates.
       if (mounted && !_pipeline.isBusy) setState(() => _status = s);
+    });
+    _clip.batteryUpdates.listen((st) async {
+      await _batteryTracker.record(st);
+      final prediction = _batteryTracker.predict();
+      final decision = _batteryAlertEvaluator.evaluate(
+        prediction,
+        enabled: _settings.batteryAlertEnabled,
+        lowPercentThreshold: _settings.batteryAlertLowPercent,
+        remainingHoursThreshold: _settings.batteryAlertRemainingHours,
+      );
+      if (decision.cancelExistingAlerts) {
+        unawaited(_batteryAlertNotifier.cancelAlerts());
+      } else if (decision.alert != null) {
+        unawaited(_batteryAlertNotifier.showAlert(decision.alert!));
+      }
+      if (mounted) setState(() {});
+    });
+    _clip.batteryLowEvents.listen((level) {
+      final alert = _batteryAlertEvaluator.evaluateFirmwareLow(
+        level,
+        enabled: _settings.batteryAlertEnabled,
+      );
+      if (alert != null) {
+        unawaited(_batteryAlertNotifier.showAlert(alert));
+      }
     });
     if (!_settings.isConfigured) {
       setState(() => _status = _unconfiguredMessage());
@@ -634,18 +665,33 @@ class _HomePageState extends State<HomePage> {
       if (_settings.autoSaveEnabled && _settings.isAutoSaveConfigured)
         'フォルダ自動保存 ON',
     ];
+    final batteryPrediction = _batteryTracker.predict();
+    final showBatteryPill =
+        batteryPrediction.latest != null || _clip.isConnected;
     return Padding(
       padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
       child: Wrap(
         spacing: 6,
         runSpacing: 4,
-        children: badges
-            .map((b) => Chip(
-                  label: Text(b, style: const TextStyle(fontSize: 11)),
-                  visualDensity: VisualDensity.compact,
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ))
-            .toList(),
+        children: [
+          if (showBatteryPill)
+            BatteryStatusPill(
+              prediction: batteryPrediction,
+              isConnected: _clip.isConnected,
+              settings: _settings,
+              onTap: () => showBatteryDetailSheet(
+                context: context,
+                tracker: _batteryTracker,
+                clip: _clip,
+                settings: _settings,
+              ),
+            ),
+          ...badges.map((b) => Chip(
+                label: Text(b, style: const TextStyle(fontSize: 11)),
+                visualDensity: VisualDensity.compact,
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              )),
+        ],
       ),
     );
   }

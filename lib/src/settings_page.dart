@@ -63,6 +63,10 @@ class _SettingsPageState extends State<SettingsPage> {
   late bool _driveAutoSyncEnabled = widget.settings.driveAutoSyncEnabled;
   late DriveSyncMode _driveSyncMode = widget.settings.driveSyncMode;
   late bool _driveAccountAuthorized = widget.settings.driveAccountAuthorized;
+  late bool _batteryAlertEnabled = widget.settings.batteryAlertEnabled;
+  late int _batteryAlertLowPercent = widget.settings.batteryAlertLowPercent;
+  late int _batteryAlertRemainingHours =
+      widget.settings.batteryAlertRemainingHours;
 
   String? _supportStatus;
   bool _checkingSupport = false;
@@ -927,6 +931,61 @@ class _SettingsPageState extends State<SettingsPage> {
             ],
           ),
           const Divider(height: 32),
+          Text('バッテリーアラート（Clip）', style: sectionStyle),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('Clip のバッテリー低下・電池切れ予想を通知'),
+            subtitle: const Text('残量推移から電池切れを予想し、しきい値以下で通知します（充電開始で自動リセット）'),
+            value: _batteryAlertEnabled,
+            onChanged: (v) => setState(() => _batteryAlertEnabled = v),
+          ),
+          if (_batteryAlertEnabled) ...[
+            Row(
+              children: [
+                const Expanded(child: Text('残量しきい値')),
+                DropdownButton<int>(
+                  value: const [0, 10, 15, 20, 30]
+                          .contains(_batteryAlertLowPercent)
+                      ? _batteryAlertLowPercent
+                      : 20,
+                  items: const [
+                    DropdownMenuItem(value: 0, child: Text('OFF')),
+                    DropdownMenuItem(value: 10, child: Text('10% 以下')),
+                    DropdownMenuItem(value: 15, child: Text('15% 以下')),
+                    DropdownMenuItem(value: 20, child: Text('20% 以下')),
+                    DropdownMenuItem(value: 30, child: Text('30% 以下')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setState(() => _batteryAlertLowPercent = v);
+                  },
+                ),
+              ],
+            ),
+            Row(
+              children: [
+                const Expanded(child: Text('予想残り時間しきい値')),
+                DropdownButton<int>(
+                  value: const [0, 1, 2, 4, 8]
+                          .contains(_batteryAlertRemainingHours)
+                      ? _batteryAlertRemainingHours
+                      : 2,
+                  items: const [
+                    DropdownMenuItem(value: 0, child: Text('OFF')),
+                    DropdownMenuItem(value: 1, child: Text('残り 1時間以内')),
+                    DropdownMenuItem(value: 2, child: Text('残り 2時間以内')),
+                    DropdownMenuItem(value: 4, child: Text('残り 4時間以内')),
+                    DropdownMenuItem(value: 8, child: Text('残り 8時間以内')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) {
+                      setState(() => _batteryAlertRemainingHours = v);
+                    }
+                  },
+                ),
+              ],
+            ),
+          ],
+          const Divider(height: 32),
           Text('ストレージ管理（Clip / スマホ）', style: sectionStyle),
           const SizedBox(height: 8),
           if (_clipSessionStats != null)
@@ -1074,7 +1133,10 @@ class _SettingsPageState extends State<SettingsPage> {
                 ..driveOAuthClientId = _driveOAuthClientId.text.trim()
                 ..driveOAuthClientSecret = _driveOAuthClientSecret.text.trim()
                 ..driveOAuthRefreshToken = newRefresh
-                ..driveFolderId = _driveFolderId.text.trim();
+                ..driveFolderId = _driveFolderId.text.trim()
+                ..batteryAlertEnabled = _batteryAlertEnabled
+                ..batteryAlertLowPercent = _batteryAlertLowPercent
+                ..batteryAlertRemainingHours = _batteryAlertRemainingHours;
               await widget.settings.save();
               if (context.mounted) Navigator.of(context).pop();
             },

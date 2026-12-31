@@ -75,6 +75,15 @@ class Settings {
 
   String? clipDeviceId;
 
+  /// Enable Clip low-battery / predicted-empty Android notifications.
+  bool batteryAlertEnabled = true;
+
+  /// Notify when Clip battery falls to or below this percent (0 = OFF).
+  int batteryAlertLowPercent = 20;
+
+  /// Notify when predicted remaining time falls to or below this many hours (0 = OFF).
+  int batteryAlertRemainingHours = 2;
+
   bool get isTranscriberConfigured =>
       transcriberBackend != TranscriberBackend.openai ||
       openaiApiKey.isNotEmpty;
@@ -140,6 +149,10 @@ class Settings {
     driveFolderName = prefs.getString('drive_folder_name') ?? 'reSpeaker-Clip';
     driveFolderId = prefs.getString('drive_folder_id') ?? '';
     clipDeviceId = prefs.getString('clip_device_id');
+    batteryAlertEnabled = prefs.getBool('battery_alert_enabled') ?? true;
+    batteryAlertLowPercent = prefs.getInt('battery_alert_low_percent') ?? 20;
+    batteryAlertRemainingHours =
+        prefs.getInt('battery_alert_remaining_hours') ?? 2;
   }
 
   Future<void> save() async {
@@ -180,5 +193,9 @@ class Settings {
     if (clipDeviceId != null) {
       await prefs.setString('clip_device_id', clipDeviceId!);
     }
+    await prefs.setBool('battery_alert_enabled', batteryAlertEnabled);
+    await prefs.setInt('battery_alert_low_percent', batteryAlertLowPercent);
+    await prefs.setInt(
+        'battery_alert_remaining_hours', batteryAlertRemainingHours);
   }
 }

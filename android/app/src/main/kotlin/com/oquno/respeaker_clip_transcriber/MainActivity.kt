@@ -1,6 +1,7 @@
 package com.oquno.respeaker_clip_transcriber
 
 import android.content.Intent
+import com.oquno.respeaker_clip_transcriber.export.BatteryAlertChannel
 import com.oquno.respeaker_clip_transcriber.export.ExportChannel
 import com.oquno.respeaker_clip_transcriber.export.GoogleDriveAuthChannel
 import com.oquno.respeaker_clip_transcriber.localtranscriber.LocalTranscriberChannel
@@ -13,6 +14,7 @@ class MainActivity : FlutterActivity() {
     private var tinyAsrChannel: TinyAsrChannel? = null
     private var exportChannel: ExportChannel? = null
     private var googleDriveAuthChannel: GoogleDriveAuthChannel? = null
+    private var batteryAlertChannel: BatteryAlertChannel? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
@@ -34,6 +36,11 @@ class MainActivity : FlutterActivity() {
         googleDriveAuthChannel?.dispose()
         googleDriveAuthChannel = GoogleDriveAuthChannel(
             activity = this,
+            messenger = flutterEngine.dartExecutor.binaryMessenger
+        )
+        batteryAlertChannel?.dispose()
+        batteryAlertChannel = BatteryAlertChannel(
+            context = applicationContext,
             messenger = flutterEngine.dartExecutor.binaryMessenger
         )
     }
@@ -58,6 +65,8 @@ class MainActivity : FlutterActivity() {
         exportChannel = null
         googleDriveAuthChannel?.dispose()
         googleDriveAuthChannel = null
+        batteryAlertChannel?.dispose()
+        batteryAlertChannel = null
         super.onDestroy()
     }
 }
