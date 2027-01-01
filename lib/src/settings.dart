@@ -84,6 +84,16 @@ class Settings {
   /// Notify when predicted remaining time falls to or below this many hours (0 = OFF).
   int batteryAlertRemainingHours = 2;
 
+  /// Automatically switch large recordings to Wi-Fi (UDP) transfer with BLE fallback.
+  bool wifiSyncEnabled = true;
+
+  /// Minimum remaining recording size (KB) to trigger Wi-Fi fast sync (0 = always Wi-Fi).
+  int wifiSyncThresholdKb = 1024;
+
+  /// When Clip router mode is unavailable on the current LAN, allow falling back
+  /// to Clip's built-in Wi-Fi hotspot AP (before falling back to BLE).
+  bool wifiHotspotFallbackEnabled = true;
+
   bool get isTranscriberConfigured =>
       transcriberBackend != TranscriberBackend.openai ||
       openaiApiKey.isNotEmpty;
@@ -153,6 +163,10 @@ class Settings {
     batteryAlertLowPercent = prefs.getInt('battery_alert_low_percent') ?? 20;
     batteryAlertRemainingHours =
         prefs.getInt('battery_alert_remaining_hours') ?? 2;
+    wifiSyncEnabled = prefs.getBool('wifi_sync_enabled') ?? true;
+    wifiSyncThresholdKb = prefs.getInt('wifi_sync_threshold_kb') ?? 1024;
+    wifiHotspotFallbackEnabled =
+        prefs.getBool('wifi_hotspot_fallback_enabled') ?? true;
   }
 
   Future<void> save() async {
@@ -197,5 +211,9 @@ class Settings {
     await prefs.setInt('battery_alert_low_percent', batteryAlertLowPercent);
     await prefs.setInt(
         'battery_alert_remaining_hours', batteryAlertRemainingHours);
+    await prefs.setBool('wifi_sync_enabled', wifiSyncEnabled);
+    await prefs.setInt('wifi_sync_threshold_kb', wifiSyncThresholdKb);
+    await prefs.setBool(
+        'wifi_hotspot_fallback_enabled', wifiHotspotFallbackEnabled);
   }
 }

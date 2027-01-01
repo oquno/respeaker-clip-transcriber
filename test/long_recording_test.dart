@@ -42,6 +42,7 @@ class _ProgressClipLink extends ClipLink {
   Future<Directory> downloadSessionWithProgress(
     String sessionId, {
     void Function(ClipDownloadProgress progress)? onProgress,
+    ClipWifiSyncConfig? wifiSync,
     Duration inactivityTimeout = const Duration(seconds: 60),
     int maxConsecutiveNoProgress = 3,
     int maxTotalSegments = 24,

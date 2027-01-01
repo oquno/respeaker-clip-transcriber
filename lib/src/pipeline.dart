@@ -253,6 +253,13 @@ class Pipeline {
     try {
       final dir = await clip.downloadSessionWithProgress(
         sessionId,
+        wifiSync: settings.wifiSyncEnabled
+            ? ClipWifiSyncConfig(
+                enabled: true,
+                thresholdBytes: settings.wifiSyncThresholdKb * 1024,
+                allowHotspotFallback: settings.wifiHotspotFallbackEnabled,
+              )
+            : null,
         onProgress: (p) => reportProgress(
           'downloading',
           p.formatMessage(),

@@ -1,7 +1,7 @@
 name: respeaker_clip_transcriber
 description: On-device Android transcriber and auto-sync companion for Seeed reSpeaker Clip.
 publish_to: 'none'
-version: 0.3.0+4
+version: 0.4.0+5
 
 environment:
   sdk: ">=3.6.0 <4.0.0"

@@ -10,8 +10,9 @@ Seeed Studio **reSpeaker Clip** の録音データを Android 端末内で自動
   - **OS標準（Android 13+）**: 端末内蔵 `SpeechRecognizer` (`EXTRA_AUDIO_SOURCE` + `EXTRA_SEGMENTED_SESSION`) を使い、追加モデルなしでオフライン文字起こしを実行します（[oquno/local-transcriber](https://github.com/oquno/local-transcriber) のエンジンを内蔵）。
   - **TinyASR（端末内・OS 非依存）**: [dkaraush/tinyasr](https://github.com/dkaraush/tinyasr)（Apache-2.0、INT4 Zipformer + Silero VAD + 段落整形）を内蔵。初回のみ設定画面から日本語モデル（約 39 MB）をダウンロードすれば、OS の音声認識サービスに依存せず長時間録音も低メモリ・高速に処理できます。
   - **OpenAI Whisper API (BYOK)**: クラウド高精度モデルへの切り替えにも対応。
-- **オフライン録音の自動同期＆長時間録音対応**
+- **オフライン録音の自動同期＆ Wi-Fi 高速転送・長時間録音対応**
   - Clip に BLE 接続すると未処理の録音を自動で検出（`AT+LIST`）・取得・文字起こしします。
+  - **ハイブリッド Wi-Fi 高速同期 (UDP 8089)**: 大きい録音（既定 1 MB 以上・設定変更可）は自動で Wi-Fi 転送へ切替。設定画面から Clip に自宅/職場の Wi-Fi ルーターを登録（`AT+WSCAN` / `AT+WSTA`）しておけば、スマホの Wi-Fi を切り替えず確認ダイアログなしで同じ LAN から爆速同期でき、外出先では Clip のホットスポット AP（`AT+WIFI=ON`）や BLE レジュームへ自動フォールバックします。
   - チャンク単位レジューム・CRC32 検証・無通信タイムアウト・別 Isolate での Ogg Opus 結合に対応し、長時間の録音でもリアルタイム進捗バー付きで処理できます。
   - ホーム右上の SD カードアイコンから、Clip 本体内の全録音を確認・個別取得できます。
 - **柔軟な出力・自動同期**

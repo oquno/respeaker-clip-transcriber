@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:permission_handler/permission_handler.dart';
+import 'package:sensecraft_voice/sensecraft_voice.dart'
+    show RouterConnection, WifiNetwork;
 
 import 'clip_link.dart';
 import 'exporter.dart';
@@ -67,6 +69,14 @@ class _SettingsPageState extends State<SettingsPage> {
   late int _batteryAlertLowPercent = widget.settings.batteryAlertLowPercent;
   late int _batteryAlertRemainingHours =
       widget.settings.batteryAlertRemainingHours;
+  late bool _wifiSyncEnabled = widget.settings.wifiSyncEnabled;
+  late int _wifiSyncThresholdKb = widget.settings.wifiSyncThresholdKb;
+  late bool _wifiHotspotFallbackEnabled =
+      widget.settings.wifiHotspotFallbackEnabled;
+
+  RouterConnection? _wifiRouterStatus;
+  bool _busyWifiRouter = false;
+  String? _wifiRouterMessage;
 
   String? _supportStatus;
   bool _checkingSupport = false;
@@ -102,6 +112,7 @@ class _SettingsPageState extends State<SettingsPage> {
     }
     if (widget.clip?.isConnected == true) {
       _refreshClipStorage();
+      _refreshWifiRouterStatus();
     }
   }
 
@@ -370,6 +381,182 @@ class _SettingsPageState extends State<SettingsPage> {
       final stats = await _localStorage.inspect();
       if (mounted) setState(() => _localAudioStats = stats);
     } catch (_) {}
+  }
+
+  Future<void> _refreshWifiRouterStatus() async {
+    final clip = widget.clip;
+    if (clip == null || !clip.isConnected) return;
+    try {
+      final st = await clip.getWifiRouterStatus();
+      if (mounted) setState(() => _wifiRouterStatus = st);
+    } catch (_) {}
+  }
+
+  Future<void> _openWifiRouterSetupDialog() async {
+    final clip = widget.clip;
+    if (clip == null || !clip.isConnected) {
+      setState(() => _wifiRouterMessage = 'Clip に未接続です（接続後に設定できます）');
+      return;
+    }
+    setState(() {
+      _busyWifiRouter = true;
+      _wifiRouterMessage = 'Clip 周辺の Wi-Fi をスキャン中（数秒かかります）…';
+    });
+    List<WifiNetwork> networks = const [];
+    try {
+      networks = await clip.scanWifiNetworks();
+      if (mounted) setState(() => _wifiRouterMessage = null);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _wifiRouterMessage = 'Wi-Fi スキャン失敗（SSIDを手入力できます）: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _busyWifiRouter = false);
+    }
+    if (!mounted) return;
+
+    final joinable = networks.where((n) => n.ssid.isNotEmpty).toList();
+    final ssidCtrl = TextEditingController(
+      text: _wifiRouterStatus?.ssid ??
+          (joinable.isNotEmpty ? joinable.first.ssid : ''),
+    );
+    final pwCtrl = TextEditingController();
+    var obscurePw = true;
+
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dlgCtx) {
+        return StatefulBuilder(
+          builder: (ctx, setDlgState) {
+            return AlertDialog(
+              title: const Text('Clip に Wi-Fi ルーターを登録'),
+              content: SingleChildScrollView(
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      '登録すると、大きい録音の同期時だけ Clip が自動でこの Wi-Fi に接続し、同じ LAN のスマホへ高速転送します（2.4GHz / WPA2 またはオープン対応）。',
+                      style: Theme.of(ctx).textTheme.bodySmall,
+                    ),
+                    if (joinable.isNotEmpty) ...[
+                      const SizedBox(height: 10),
+                      Text(
+                        '見つかったネットワーク（タップで選択）',
+                        style: Theme.of(ctx).textTheme.labelMedium,
+                      ),
+                      const SizedBox(height: 4),
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxHeight: 180),
+                        child: ListView.builder(
+                          shrinkWrap: true,
+                          itemCount: joinable.length,
+                          itemBuilder: (_, idx) {
+                            final net = joinable[idx];
+                            final selected = ssidCtrl.text == net.ssid;
+                            return ListTile(
+                              dense: true,
+                              contentPadding: EdgeInsets.zero,
+                              leading: Icon(
+                                net.needsPassword
+                                    ? Icons.wifi_lock
+                                    : Icons.wifi,
+                                size: 20,
+                              ),
+                              title: Text(net.ssid),
+                              subtitle: Text(
+                                '${net.band}GHz / ${net.security} / ${net.rssiDbm} dBm'
+                                '${net.joinable ? '' : '（非対応）'}',
+                              ),
+                              selected: selected,
+                              enabled: net.joinable,
+                              onTap: net.joinable
+                                  ? () => setDlgState(() {
+                                        ssidCtrl.text = net.ssid;
+                                      })
+                                  : null,
+                            );
+                          },
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 8),
+                    TextField(
+                      controller: ssidCtrl,
+                      decoration: const InputDecoration(
+                        labelText: 'SSID（Wi-Fi 名）',
+                      ),
+                    ),
+                    TextField(
+                      controller: pwCtrl,
+                      obscureText: obscurePw,
+                      decoration: InputDecoration(
+                        labelText: 'パスワード（オープンWi-Fiは空欄）',
+                        suffixIcon: IconButton(
+                          icon: Icon(
+                            obscurePw
+                                ? Icons.visibility_off
+                                : Icons.visibility,
+                          ),
+                          onPressed: () =>
+                              setDlgState(() => obscurePw = !obscurePw),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => Navigator.of(dlgCtx).pop(false),
+                  child: const Text('キャンセル'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.of(dlgCtx).pop(true),
+                  child: const Text('接続テストして保存'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+
+    final ssid = ssidCtrl.text.trim();
+    final pw = pwCtrl.text;
+    ssidCtrl.dispose();
+    pwCtrl.dispose();
+
+    if (confirmed != true || ssid.isEmpty) return;
+
+    setState(() {
+      _busyWifiRouter = true;
+      _wifiRouterMessage = '「$ssid」へ接続テスト中（最大40秒）…';
+    });
+    try {
+      final res = await clip.configureWifiRouter(
+        ssid,
+        password: pw.isEmpty ? null : pw,
+      );
+      if (mounted) {
+        setState(() {
+          _wifiRouterStatus = RouterConnection(
+            running: false,
+            ssid: res.ssid ?? ssid,
+            ip: res.ip,
+            port: res.port,
+          );
+          _wifiRouterMessage =
+              '接続テスト成功・ルーターを Clip に保存しました（${res.ssid ?? ssid}${res.ip != null ? ' / IP: ${res.ip}' : ''}）';
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => _wifiRouterMessage = 'ルーター接続テスト失敗: $e');
+      }
+    } finally {
+      if (mounted) setState(() => _busyWifiRouter = false);
+    }
   }
 
   Future<void> _refreshClipStorage() async {
@@ -662,6 +849,86 @@ class _SettingsPageState extends State<SettingsPage> {
             value: _autoSyncOnConnect,
             onChanged: (v) => setState(() => _autoSyncOnConnect = v),
           ),
+          const Divider(height: 32),
+          Text('Wi-Fi 高速同期（長時間録音向け）', style: sectionStyle),
+          SwitchListTile(
+            contentPadding: EdgeInsets.zero,
+            title: const Text('大きい録音を Wi-Fi で高速同期する'),
+            subtitle: const Text(
+              'しきい値以上の録音は自動で Wi-Fi (UDP) 転送を使い、失敗時や録音中は自動で BLE にフォールバックします',
+            ),
+            value: _wifiSyncEnabled,
+            onChanged: (v) => setState(() => _wifiSyncEnabled = v),
+          ),
+          if (_wifiSyncEnabled) ...[
+            Row(
+              children: [
+                const Expanded(child: Text('Wi-Fi 切替しきい値')),
+                DropdownButton<int>(
+                  value: const [0, 512, 1024, 2048, 5120]
+                          .contains(_wifiSyncThresholdKb)
+                      ? _wifiSyncThresholdKb
+                      : 1024,
+                  items: const [
+                    DropdownMenuItem(value: 0, child: Text('常に Wi-Fi を使う')),
+                    DropdownMenuItem(value: 512, child: Text('512 KB 以上（約3分〜）')),
+                    DropdownMenuItem(value: 1024, child: Text('1 MB 以上（約5分〜・推奨）')),
+                    DropdownMenuItem(value: 2048, child: Text('2 MB 以上（約10分〜）')),
+                    DropdownMenuItem(value: 5120, child: Text('5 MB 以上（約25分〜）')),
+                  ],
+                  onChanged: (v) {
+                    if (v != null) setState(() => _wifiSyncThresholdKb = v);
+                  },
+                ),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Text(
+              _wifiRouterStatus?.ssid?.isNotEmpty == true
+                  ? '登録済みルーター: ${_wifiRouterStatus!.ssid}（自宅/職場で確認ダイアログなしに自動同期）'
+                  : 'Clip 側ルーター未登録（登録するとスマホの Wi-Fi を切替えず完全自動で高速同期できます）',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            Align(
+              alignment: Alignment.centerLeft,
+              child: FilledButton.tonalIcon(
+                onPressed: _busyWifiRouter || widget.clip?.isConnected != true
+                    ? null
+                    : _openWifiRouterSetupDialog,
+                icon: _busyWifiRouter
+                    ? const SizedBox(
+                        width: 16,
+                        height: 16,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      )
+                    : const Icon(Icons.router_outlined),
+                label: Text(
+                  _wifiRouterStatus?.ssid?.isNotEmpty == true
+                      ? 'Clip の Wi-Fi ルーターを変更'
+                      : 'Clip に Wi-Fi ルーターを登録',
+                ),
+              ),
+            ),
+            if (_wifiRouterMessage != null)
+              Padding(
+                padding: const EdgeInsets.only(top: 6),
+                child: Text(
+                  _wifiRouterMessage!,
+                  style: Theme.of(context).textTheme.bodySmall,
+                ),
+              ),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: const Text('外出先では Clip のホットスポットを使う'),
+              subtitle: const Text(
+                'ルーター未登録・LAN外では Clip 本体の Wi-Fi AP へ一時接続を試みます（接続確認ダイアログが出る場合があります）',
+              ),
+              value: _wifiHotspotFallbackEnabled,
+              onChanged: (v) =>
+                  setState(() => _wifiHotspotFallbackEnabled = v),
+            ),
+          ],
           const Divider(height: 32),
           Text('Google Drive 全自動同期', style: sectionStyle),
           SwitchListTile(
@@ -1136,7 +1403,10 @@ class _SettingsPageState extends State<SettingsPage> {
                 ..driveFolderId = _driveFolderId.text.trim()
                 ..batteryAlertEnabled = _batteryAlertEnabled
                 ..batteryAlertLowPercent = _batteryAlertLowPercent
-                ..batteryAlertRemainingHours = _batteryAlertRemainingHours;
+                ..batteryAlertRemainingHours = _batteryAlertRemainingHours
+                ..wifiSyncEnabled = _wifiSyncEnabled
+                ..wifiSyncThresholdKb = _wifiSyncThresholdKb
+                ..wifiHotspotFallbackEnabled = _wifiHotspotFallbackEnabled;
               await widget.settings.save();
               if (context.mounted) Navigator.of(context).pop();
             },

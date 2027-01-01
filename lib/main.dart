@@ -149,6 +149,8 @@ class _HomePageState extends State<HomePage> {
       Permission.bluetoothConnect,
       Permission.locationWhenInUse,
       Permission.notification,
+      if (_settings.wifiSyncEnabled && _settings.wifiHotspotFallbackEnabled)
+        Permission.nearbyWifiDevices,
       if (_settings.transcriberBackend == TranscriberBackend.local)
         Permission.microphone,
     ];
@@ -655,6 +657,7 @@ class _HomePageState extends State<HomePage> {
         TranscriberBackend.openai => 'Whisper API',
       },
       if (_settings.autoSyncOnConnect) '接続時自動同期 ON',
+      if (_settings.wifiSyncEnabled) 'Wi-Fi高速同期 ON',
       if (_settings.driveAutoSyncEnabled && _settings.isDriveSyncConfigured)
         unsyncedDrive > 0
             ? 'Drive自動同期 ON (未同期$unsyncedDrive)'

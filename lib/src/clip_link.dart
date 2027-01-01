@@ -110,6 +110,8 @@ class ClipDownloadProgress {
   final int receivedBytes;
   final int? totalBytes;
   final String? currentFile;
+  final String? transport;
+  final String? statusMessage;
 
   const ClipDownloadProgress({
     required this.completedFiles,
@@ -117,6 +119,8 @@ class ClipDownloadProgress {
     required this.receivedBytes,
     this.totalBytes,
     this.currentFile,
+    this.transport,
+    this.statusMessage,
   });
 
   double? get fraction {
@@ -145,6 +149,12 @@ class ClipDownloadProgress {
   }
 
   String formatMessage() {
+    if (statusMessage != null && statusMessage!.isNotEmpty) {
+      return statusMessage!;
+    }
+    final prefix = transport != null && transport!.isNotEmpty
+        ? '$transport でダウンロード中'
+        : 'ダウンロード中';
     final parts = <String>[];
     if (totalFiles != null && totalFiles! > 0) {
       final shownFiles =
@@ -162,9 +172,52 @@ class ClipDownloadProgress {
       parts.add(formatBytes(receivedBytes));
     }
     if (parts.isEmpty) {
-      return '録音をダウンロード中…';
+      return transport != null && transport!.isNotEmpty
+          ? '$transport で録音をダウンロード中…'
+          : '録音をダウンロード中…';
     }
-    return 'ダウンロード中 ${parts.join('・')}';
+    return '$prefix ${parts.join('・')}';
+  }
+}
+
+/// Policy controlling automatic Wi-Fi fast-sync promotion for large recordings.
+class ClipWifiSyncConfig {
+  final bool enabled;
+
+  /// Minimum remaining bytes required to switch from BLE to Wi-Fi.
+  /// `0` means try Wi-Fi regardless of size.
+  final int thresholdBytes;
+
+  /// When true, falls back to Clip's built-in Wi-Fi AP (Hotspot) if Router
+  /// mode is not configured or unreachable on the current LAN.
+  final bool allowHotspotFallback;
+
+  /// Skip Wi-Fi when Clip battery is known to be below this percent while
+  /// discharging (Clip firmware refuses Wi-Fi below its battery floor).
+  final int minBatteryPercent;
+
+  const ClipWifiSyncConfig({
+    this.enabled = false,
+    this.thresholdBytes = 1024 * 1024,
+    this.allowHotspotFallback = true,
+    this.minBatteryPercent = 15,
+  });
+
+  bool shouldUseWifi({
+    required int? remainingBytes,
+    bool isRecording = false,
+    ClipBatteryStatus? battery,
+  }) {
+    if (!enabled) return false;
+    if (isRecording) return false;
+    if (battery != null &&
+        !battery.charging &&
+        battery.battery < minBatteryPercent) {
+      return false;
+    }
+    if (thresholdBytes <= 0) return true;
+    if (remainingBytes == null) return false;
+    return remainingBytes >= thresholdBytes;
   }
 }
 
@@ -446,16 +499,63 @@ class ClipLink {
   Future<Directory> downloadSession(String sessionId) =>
       downloadSessionWithProgress(sessionId);
 
-  /// Resumable download with inactivity watchdog (no fixed 10-min wall-clock cap),
-  /// local completeness skip, atomic per-file CRC32 verification, and progress reporting.
+  /// Queries saved Wi-Fi router configuration on the Clip (`AT+WSTA?`).
+  Future<RouterConnection?> getWifiRouterStatus() async {
+    final at = _at;
+    if (at == null) return null;
+    try {
+      return await RouterConnector(at: at).status();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Scans nearby Wi-Fi networks visible to the Clip (`AT+WSCAN`).
+  Future<List<WifiNetwork>> scanWifiNetworks({bool rescan = true}) async {
+    final at = _at;
+    if (at == null) throw StateError('Clip not connected');
+    return RouterConnector(at: at).scanNetworks(rescan: rescan);
+  }
+
+  /// Saves & verifies a Wi-Fi router on the Clip (`AT+WSTA=<ssid>,<pw>`), then
+  /// turns the Clip Wi-Fi radio back off (`AT+WSTA=off`) so it does not drain
+  /// battery while idle.
+  Future<RouterConnection> configureWifiRouter(
+    String ssid, {
+    String? password,
+  }) async {
+    final at = _at;
+    if (at == null) throw StateError('Clip not connected');
+    final router = RouterConnector(at: at);
+    final conn = await router.join(ssid, password: password);
+    try {
+      await router.leave();
+    } catch (_) {}
+    return conn;
+  }
+
+  /// Turns off Clip Wi-Fi router mode if currently active (`AT+WSTA=off`).
+  Future<void> stopWifiRouter() async {
+    final at = _at;
+    if (at == null) return;
+    try {
+      await RouterConnector(at: at).leave();
+    } catch (_) {}
+  }
+
+  /// Resumable download with optional automatic Wi-Fi fast sync (Router mode
+  /// first, optional Hotspot AP fallback) and resilient BLE fallback with
+  /// inactivity watchdog, local completeness skip, and per-file CRC32 checks.
   Future<Directory> downloadSessionWithProgress(
     String sessionId, {
     void Function(ClipDownloadProgress progress)? onProgress,
+    ClipWifiSyncConfig? wifiSync,
     Duration inactivityTimeout = const Duration(seconds: 60),
     int maxConsecutiveNoProgress = 3,
     int maxTotalSegments = 24,
   }) async {
     final session = _session;
+    final at = _at;
     if (session == null) {
       // Allow test fakes overriding `downloadSession` to keep working.
       if (runtimeType != ClipLink) {
@@ -475,6 +575,63 @@ class ClipLink {
       final details = await getSessionDetails(sessionId);
       int? expectedFiles = details?.files;
       int? expectedBytes = details?.sizeBytes;
+
+      // Fast local completeness check before deciding transport.
+      final initialDisk = await _inspectLocalOpusSlices(dir);
+      final expFilesInit = expectedFiles;
+      if (expFilesInit != null &&
+          expFilesInit > 0 &&
+          initialDisk.completeCount >= expFilesInit &&
+          initialDisk.missingIndices.isEmpty) {
+        onProgress?.call(ClipDownloadProgress(
+          completedFiles: initialDisk.completeCount,
+          totalFiles: expectedFiles,
+          receivedBytes: initialDisk.completeBytes,
+          totalBytes: expectedBytes ?? initialDisk.completeBytes,
+        ));
+        return dir;
+      }
+
+      // Attempt high-speed Wi-Fi transfer when remaining size meets threshold.
+      final remainingBytes = expectedBytes != null
+          ? (expectedBytes - initialDisk.completeBytes)
+              .clamp(0, expectedBytes)
+          : null;
+      if (at != null &&
+          wifiSync != null &&
+          wifiSync.shouldUseWifi(
+            remainingBytes: remainingBytes,
+            isRecording: _isRecording,
+            battery: _lastBattery,
+          )) {
+        final wifiDone = await _tryDownloadViaWifi(
+          at: at,
+          sessionId: sessionId,
+          dir: dir,
+          expectedFiles: expectedFiles,
+          expectedBytes: expectedBytes,
+          allowHotspotFallback: wifiSync.allowHotspotFallback,
+          onProgress: onProgress,
+        );
+        if (wifiDone) {
+          final doneState = await _inspectLocalOpusSlices(dir);
+          onProgress?.call(ClipDownloadProgress(
+            completedFiles: doneState.completeCount,
+            totalFiles: expectedFiles ?? doneState.completeCount,
+            receivedBytes: doneState.completeBytes,
+            totalBytes: expectedBytes ?? doneState.completeBytes,
+            transport: 'Wi-Fi',
+          ));
+          return dir;
+        }
+        onProgress?.call(ClipDownloadProgress(
+          completedFiles: initialDisk.completeCount,
+          totalFiles: expectedFiles,
+          receivedBytes: initialDisk.completeBytes,
+          totalBytes: expectedBytes,
+          statusMessage: 'Wi-Fi 接続できなかったため BLE で続きを取得中…',
+        ));
+      }
 
       var consecutiveNoProgress = 0;
       Object? lastError;
@@ -623,6 +780,253 @@ class ClipLink {
     } finally {
       _isDownloading = false;
     }
+  }
+
+  /// Tries Wi-Fi UDP download: Router mode (`AT+WSTA=on`) first for seamless
+  /// zero-prompt LAN transfer, then optional Clip Hotspot AP mode (`AT+WIFI=ON`).
+  /// Returns true when the session is locally complete after Wi-Fi transfer.
+  Future<bool> _tryDownloadViaWifi({
+    required AtTransport at,
+    required String sessionId,
+    required Directory dir,
+    required int? expectedFiles,
+    required int? expectedBytes,
+    required bool allowHotspotFallback,
+    void Function(ClipDownloadProgress progress)? onProgress,
+  }) async {
+    final routerDone = await _tryDownloadViaRouter(
+      at: at,
+      sessionId: sessionId,
+      dir: dir,
+      expectedFiles: expectedFiles,
+      expectedBytes: expectedBytes,
+      onProgress: onProgress,
+    );
+    if (routerDone) return true;
+
+    if (!allowHotspotFallback) return false;
+
+    return _tryDownloadViaHotspot(
+      at: at,
+      sessionId: sessionId,
+      dir: dir,
+      expectedFiles: expectedFiles,
+      expectedBytes: expectedBytes,
+      onProgress: onProgress,
+    );
+  }
+
+  Future<bool> _tryDownloadViaRouter({
+    required AtTransport at,
+    required String sessionId,
+    required Directory dir,
+    required int? expectedFiles,
+    required int? expectedBytes,
+    void Function(ClipDownloadProgress progress)? onProgress,
+  }) async {
+    final router = RouterConnector(at: at);
+    RouterConnection status;
+    try {
+      status = await router.status();
+    } catch (_) {
+      return false;
+    }
+    final savedSsid = status.ssid;
+    if (savedSsid == null || savedSsid.isEmpty) {
+      return false;
+    }
+
+    final beforeState = await _inspectLocalOpusSlices(dir);
+    final startFile = await resolveSessionResumeStartFile(
+      sessionDirPath: dir.path,
+    );
+    onProgress?.call(ClipDownloadProgress(
+      completedFiles: beforeState.completeCount,
+      totalFiles: expectedFiles,
+      receivedBytes: beforeState.completeBytes,
+      totalBytes: expectedBytes,
+      statusMessage: 'Wi-Fi (ルーター: $savedSsid) に接続中…',
+    ));
+
+    var startedByUs = false;
+    ClipUdpSyncClient? udp;
+    try {
+      var conn = status;
+      if (!conn.running || conn.ip == null || conn.ip!.isEmpty) {
+        conn = await router.rejoin();
+        startedByUs = true;
+      }
+      final ip = conn.ip;
+      final port = conn.port ?? 8089;
+      if (ip == null || ip.isEmpty) return false;
+
+      udp = ClipUdpSyncClient(receiveTimeout: const Duration(seconds: 6));
+      await udp.connect(ip, port);
+
+      var reachable = false;
+      for (var attempt = 0; attempt < 4; attempt++) {
+        if (attempt > 0) {
+          await Future<void>.delayed(const Duration(seconds: 1));
+        }
+        if (await udp.ping()) {
+          reachable = true;
+          break;
+        }
+        if (udp.lastFailureUnreachable) break;
+      }
+      if (!reachable) return false;
+
+      var lastEmitMs = 0;
+      onProgress?.call(ClipDownloadProgress(
+        completedFiles: beforeState.completeCount,
+        totalFiles: expectedFiles,
+        receivedBytes: beforeState.completeBytes,
+        totalBytes: expectedBytes,
+        transport: 'Wi-Fi (ルーター)',
+      ));
+
+      await udp.downloadSession(
+        sessionId: sessionId,
+        sessionDir: dir.path,
+        startFile: startFile,
+        onProgress: (currentFile, filesDone, totalFiles, received, total) {
+          if (onProgress == null) return;
+          final now = DateTime.now().millisecondsSinceEpoch;
+          if (now - lastEmitMs < 350) return;
+          lastEmitMs = now;
+          onProgress(ClipDownloadProgress(
+            completedFiles: beforeState.completeCount + filesDone,
+            totalFiles: expectedFiles ??
+                (totalFiles > 0 ? beforeState.completeCount + totalFiles : null),
+            receivedBytes: beforeState.completeBytes + received,
+            totalBytes: expectedBytes ??
+                (total != null && total > 0
+                    ? beforeState.completeBytes + total
+                    : null),
+            currentFile: currentFile,
+            transport: 'Wi-Fi (ルーター)',
+          ));
+        },
+      );
+
+      final afterState = await _inspectLocalOpusSlices(dir);
+      return _isLocalDownloadComplete(
+        afterState: afterState,
+        beforeCount: beforeState.completeCount,
+        expectedFiles: expectedFiles,
+      );
+    } catch (_) {
+      return false;
+    } finally {
+      udp?.dispose();
+      if (startedByUs || status.running) {
+        try {
+          await router.leave();
+        } catch (_) {}
+      }
+    }
+  }
+
+  Future<bool> _tryDownloadViaHotspot({
+    required AtTransport at,
+    required String sessionId,
+    required Directory dir,
+    required int? expectedFiles,
+    required int? expectedBytes,
+    void Function(ClipDownloadProgress progress)? onProgress,
+  }) async {
+    final beforeState = await _inspectLocalOpusSlices(dir);
+    final startFile = await resolveSessionResumeStartFile(
+      sessionDirPath: dir.path,
+    );
+    onProgress?.call(ClipDownloadProgress(
+      completedFiles: beforeState.completeCount,
+      totalFiles: expectedFiles,
+      receivedBytes: beforeState.completeBytes,
+      totalBytes: expectedBytes,
+      statusMessage: 'Clip の Wi-Fi ホットスポットを起動・接続中…',
+    ));
+
+    final fastSync = WifiFastSyncSession(at: at);
+    try {
+      await fastSync.enableHotspot();
+      final joined = await fastSync.connectPhone();
+      final client = fastSync.transferClient;
+      if (client == null) return false;
+
+      final maxAttempts = joined ? 5 : 2;
+      var reachable = false;
+      for (var attempt = 0; attempt < maxAttempts; attempt++) {
+        if (attempt > 0) {
+          await Future<void>.delayed(const Duration(seconds: 2));
+          await fastSync.forceWifiUsage(true);
+        }
+        final ping = await client.pingDetailed();
+        if (ping.ok) {
+          reachable = true;
+          break;
+        }
+        if (ping.networkUnreachable) break;
+      }
+      if (!reachable) return false;
+
+      var lastEmitMs = 0;
+      onProgress?.call(ClipDownloadProgress(
+        completedFiles: beforeState.completeCount,
+        totalFiles: expectedFiles,
+        receivedBytes: beforeState.completeBytes,
+        totalBytes: expectedBytes,
+        transport: 'Wi-Fi (AP)',
+      ));
+
+      await client.downloadSession(
+        sessionId: sessionId,
+        sessionDir: dir.path,
+        startFile: startFile,
+        onOverallProgress: (filesDone, totalFiles, received) {
+          if (onProgress == null) return;
+          final now = DateTime.now().millisecondsSinceEpoch;
+          if (now - lastEmitMs < 350) return;
+          lastEmitMs = now;
+          onProgress(ClipDownloadProgress(
+            completedFiles: beforeState.completeCount + filesDone,
+            totalFiles: expectedFiles ??
+                (totalFiles > 0 ? beforeState.completeCount + totalFiles : null),
+            receivedBytes: beforeState.completeBytes + received,
+            totalBytes: expectedBytes,
+            transport: 'Wi-Fi (AP)',
+          ));
+        },
+      );
+
+      final afterState = await _inspectLocalOpusSlices(dir);
+      return _isLocalDownloadComplete(
+        afterState: afterState,
+        beforeCount: beforeState.completeCount,
+        expectedFiles: expectedFiles,
+      );
+    } catch (_) {
+      return false;
+    } finally {
+      await fastSync.teardown(
+        disconnectPhone: true,
+        disableHotspot: true,
+      );
+    }
+  }
+
+  static bool _isLocalDownloadComplete({
+    required ({int completeCount, int completeBytes, List<int> missingIndices})
+        afterState,
+    required int beforeCount,
+    required int? expectedFiles,
+  }) {
+    if (expectedFiles != null && expectedFiles > 0) {
+      return afterState.completeCount >= expectedFiles &&
+          afterState.missingIndices.isEmpty;
+    }
+    return afterState.completeCount > beforeCount &&
+        afterState.missingIndices.isEmpty;
   }
 
   Future<({int completeCount, int completeBytes, List<int> missingIndices})>
